@@ -169,4 +169,23 @@ export const te: DeepStringify<TranslationDictionary> = {
     sampleSecondary: 'నాకు కాల్ చేయండి', // REVIEW(te)
     sampleQuiet: 'ఇది తప్పు', // REVIEW(te)
   },
+  tabs: {
+    today: 'ఈరోజు', // REVIEW(te)
+    diary: 'డైరీ', // REVIEW(te)
+    study: 'చదువు', // REVIEW(te)
+    schedule: 'టైమ్‌టేబుల్', // REVIEW(te)
+    fees: 'ఫీజులు', // REVIEW(te)
+    results: 'ఫలితాలు', // REVIEW(te)
+    inbox: 'సందేశాలు', // REVIEW(te)
+    classes: 'తరగతులు', // REVIEW(te)
+    exams: 'పరీక్షలు', // REVIEW(te)
+    myWork: 'నా పని', // REVIEW(te)
+    toCall: 'కాల్స్', // REVIEW(te)
+    students: 'విద్యార్థులు', // REVIEW(te)
+    notices: 'ప్రకటనలు', // REVIEW(te)
+    overview: 'సారాంశం', // REVIEW(te)
+    money: 'ఆర్థికం', // REVIEW(te)
+    academics: 'విద్య', // REVIEW(te)
+    people: 'సిబ్బంది', // REVIEW(te)
+  },
 };

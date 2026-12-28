@@ -25,6 +25,7 @@ export function Screen({
   onRefresh,
   offlineBanner,
   footer,
+  bottomTabs,
   scroll = true,
   children,
 }: {
@@ -36,6 +37,7 @@ export function Screen({
   onRefresh?: () => void;
   offlineBanner?: React.ReactNode;
   footer?: React.ReactNode;
+  bottomTabs?: React.ReactNode;
   scroll?: boolean;
   children: React.ReactNode;
 }) {
@@ -118,6 +120,7 @@ export function Screen({
         <View style={[styles.flex, styles.nonScrollContent]}>{children}</View>
       )}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
+      {bottomTabs}
     </SafeAreaView>
   );
 }

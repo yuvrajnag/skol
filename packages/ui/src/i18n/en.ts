@@ -157,6 +157,25 @@ export const en = {
     sampleSecondary: 'Call me',
     sampleQuiet: 'This is wrong',
   },
+  tabs: {
+    today: 'Today',
+    diary: 'Diary',
+    study: 'Study',
+    schedule: 'Schedule',
+    fees: 'Fees',
+    results: 'Results',
+    inbox: 'Inbox',
+    classes: 'Classes',
+    exams: 'Exams',
+    myWork: 'My work',
+    toCall: 'To call',
+    students: 'Students',
+    notices: 'Notices',
+    overview: 'Overview',
+    money: 'Money',
+    academics: 'Academics',
+    people: 'People',
+  },
 } as const;
 
 export type TranslationDictionary = typeof en;

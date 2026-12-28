@@ -1,5 +1,6 @@
 export * from './tokens';
 export * from './api/client';
+export * from './api/modulesClient';
 export * from './i18n/en';
 export * from './i18n/te';
 export * from './i18n';
@@ -12,3 +13,5 @@ export * from './components/StateNotice';
 export * from './components/SentTick';
 export * from './components/ProfileSheet';
 export * from './components/DesignPreview';
+export * from './components/TabBar';
+export * from './components/Cards';
