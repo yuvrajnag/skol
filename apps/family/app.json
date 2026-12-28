@@ -13,6 +13,9 @@
     "ios": {
       "supportsTablet": true
     },
+    "web": {
+      "bundler": "metro"
+    },
     "android": {
       "package": "app.schoolchapter.family",
       "permissions": [],
