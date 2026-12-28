@@ -1,5 +1,5 @@
 {
-  "name": "daybook",
+  "name": "schoolchapter",
   "private": true,
   "version": "0.1.0",
   "workspaces": [
@@ -7,6 +7,9 @@
     "apps/*"
   ],
   "scripts": {
+    "api": "npm run dev --workspace=@schoolchapter/api",
+    "family": "npm run start --workspace=@schoolchapter/family",
+    "staff": "npm run start --workspace=@schoolchapter/staff",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",

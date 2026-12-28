@@ -84,7 +84,7 @@ export interface StudentDetailView {
  * Data access contract used by mobile screens.
  * Milestone 1 provides a local on-device implementation; Milestone 2 swaps in the HTTP API.
  */
-export interface DaybookRepository {
+export interface SchoolChapterRepository {
   // Teacher
   getTeacherSections(actor: ActorContext, date: SchoolDate): Promise<SectionAttendanceSummary[]>;
   getSectionRegister(

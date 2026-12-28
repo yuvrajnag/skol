@@ -17,3 +17,5 @@ Thumbs.db
 *.key
 *.mobileprovision
 *.orig.*
+apps/api/.data/
+docs/BRIEF.md
