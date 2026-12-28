@@ -1,6 +1,7 @@
 export * from './tokens';
 export * from './api/client';
 export * from './api/modulesClient';
+export * from './api/extendedClient';
 export * from './i18n/en';
 export * from './i18n/te';
 export * from './i18n';

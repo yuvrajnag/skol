@@ -161,6 +161,27 @@ export default function StudentHomeScreen() {
                 </Pressable>
               </View>
 
+              <View style={styles.statGrid}>
+                <View style={styles.flex}>
+                  <SecondaryButton
+                    label="Calendar"
+                    icon="calendar-outline"
+                    onPress={() =>
+                      router.push(`/hub?studentId=${data.student.id}&initialTab=calendar`)
+                    }
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <SecondaryButton
+                    label="Syllabus & Notes"
+                    icon="library-outline"
+                    onPress={() =>
+                      router.push(`/hub?studentId=${data.student.id}&initialTab=syllabus`)
+                    }
+                  />
+                </View>
+              </View>
+
               {nextClass ? (
                 <SurfaceCard tone="soft">
                   <TagChip label={`Next class · ${nextClass.startTime}`} tone="orange" />

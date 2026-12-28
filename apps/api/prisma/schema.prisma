@@ -1,0 +1,267 @@
+// Production PostgreSQL + Prisma schema blueprint for Milestone 2+.
+// Preserves all privacy rules (no Aadhaar, religion, caste, biometrics, location, or medical fields)
+// and enforces organisationId + branchId scoping across every school-owned table.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organisation {
+  id              String   @id @default(cuid())
+  name            String
+  displayName     String
+  schoolCode      String   @unique
+  defaultLanguage String   @default("en")
+  timezone        String   @default("Asia/Kolkata")
+  currency        String   @default("INR")
+  createdAt       DateTime @default(now())
+
+  branches        Branch[]
+  people          Person[]
+  students        Student[]
+  auditEvents     AuditEvent[]
+}
+
+model Branch {
+  id             String       @id @default(cuid())
+  organisationId String
+  name           String
+  code           String
+  city           String
+  state          String       @default("Telangana")
+  active         Boolean      @default(true)
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  sections       Section[]
+  registers      Register[]
+  followUps      FollowUp[]
+
+  @@index([organisationId])
+}
+
+model Section {
+  id                   String   @id @default(cuid())
+  organisationId       String
+  branchId             String
+  academicYearLabel    String
+  gradeCode            String
+  name                 String
+  classTeacherPersonId String?
+
+  branch               Branch   @relation(fields: [branchId], references: [id])
+  enrolments           Enrolment[]
+  registers            Register[]
+
+  @@unique([branchId, academicYearLabel, name])
+  @@index([organisationId, branchId])
+}
+
+model Person {
+  id                String       @id @default(cuid())
+  organisationId    String
+  fullName          String
+  preferredLanguage String       @default("en")
+  phoneHash         String?
+  active            Boolean      @default(true)
+  createdAt         DateTime     @default(now())
+
+  organisation      Organisation @relation(fields: [organisationId], references: [id])
+  roleGrants        RoleGrant[]
+  sessions          AuthSession[]
+
+  @@index([organisationId])
+}
+
+model AuthSession {
+  id        String    @id @default(cuid())
+  personId  String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  person    Person    @relation(fields: [personId], references: [id])
+}
+
+model RoleGrant {
+  id             String    @id @default(cuid())
+  organisationId String
+  personId       String
+  role           String
+  branchId       String?
+  context        String
+  active         Boolean   @default(true)
+  grantedAt      DateTime  @default(now())
+  revokedAt      DateTime?
+
+  person         Person    @relation(fields: [personId], references: [id])
+
+  @@index([organisationId, personId])
+}
+
+model Student {
+  id             String       @id @default(cuid())
+  organisationId String
+  admissionId    String
+  fullName       String
+  preferredName  String?
+  personId       String?
+  active         Boolean      @default(true)
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  enrolments     Enrolment[]
+  guardianLinks  GuardianLink[]
+
+  @@unique([organisationId, admissionId])
+}
+
+model Enrolment {
+  id             String    @id @default(cuid())
+  organisationId String
+  branchId       String
+  sectionId      String
+  studentId      String
+  rollNumber     String
+  startDate      String
+  endDate        String?
+  status         String    @default("active")
+
+  section        Section   @relation(fields: [sectionId], references: [id])
+  student        Student   @relation(fields: [studentId], references: [id])
+
+  @@index([organisationId, sectionId])
+}
+
+model GuardianLink {
+  id                String    @id @default(cuid())
+  organisationId    String
+  studentId         String
+  guardianPersonId  String
+  relationship      String
+  verified          Boolean   @default(false)
+  active            Boolean   @default(true)
+  canReceiveNotices Boolean   @default(true)
+  whatsappOptIn     Boolean   @default(false)
+  mediaConsent      Boolean   @default(false)
+  linkedAt          DateTime  @default(now())
+  revokedAt         DateTime?
+
+  student           Student   @relation(fields: [studentId], references: [id])
+
+  @@index([organisationId, guardianPersonId])
+}
+
+model Register {
+  id                  String   @id @default(cuid())
+  organisationId      String
+  branchId            String
+  sectionId           String
+  date                String
+  status              String
+  version             Int      @default(1)
+  submittedByPersonId String?
+  submittedAt         DateTime?
+  lastIdempotencyKey  String   @unique
+  updatedAt           DateTime @updatedAt
+
+  branch              Branch   @relation(fields: [branchId], references: [id])
+  section             Section  @relation(fields: [sectionId], references: [id])
+  entries             RegisterEntry[]
+  revisions           RegisterRevision[]
+
+  @@unique([sectionId, date])
+}
+
+model RegisterEntry {
+  id               String   @id @default(cuid())
+  organisationId   String
+  branchId         String
+  registerId       String
+  studentId        String
+  date             String
+  status           String
+  markedByPersonId String?
+  updatedAt        DateTime @updatedAt
+
+  register         Register @relation(fields: [registerId], references: [id])
+
+  @@unique([studentId, date])
+}
+
+model RegisterRevision {
+  id              String   @id @default(cuid())
+  organisationId  String
+  branchId        String
+  registerId      String
+  studentId       String
+  previousStatus  String
+  newStatus       String
+  actorPersonId   String
+  actorRole       String
+  reason          String
+  occurredAt      DateTime @default(now())
+  idempotencyKey  String   @unique
+
+  register        Register @relation(fields: [registerId], references: [id])
+}
+
+model Notice {
+  id                String    @id @default(cuid())
+  organisationId    String
+  branchId          String
+  studentId         String
+  registerId        String
+  guardianPersonId  String
+  date              String
+  type              String
+  deliveryStatus    String
+  sendAfter         DateTime
+  sentAt            DateTime?
+  cancelledAt       DateTime?
+  linkedNoticeId    String?
+  idempotencyKey    String    @unique
+}
+
+model FollowUp {
+  id                 String    @id @default(cuid())
+  organisationId     String
+  branchId           String
+  sectionId          String
+  studentId          String?
+  registerId         String
+  noticeId           String?
+  date               String
+  reason             String
+  status             String
+  assignedToPersonId String?
+  callOutcome        String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  closedAt           DateTime?
+
+  branch             Branch    @relation(fields: [branchId], references: [id])
+}
+
+model AuditEvent {
+  id             String       @id @default(cuid())
+  organisationId String
+  branchId       String?
+  actorPersonId  String
+  actorRole      String
+  action         String
+  entityType     String
+  entityId       String
+  summary        String
+  reason         String?
+  occurredAt     DateTime     @default(now())
+  idempotencyKey String       @unique
+
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+
+  @@index([organisationId, occurredAt])
+}

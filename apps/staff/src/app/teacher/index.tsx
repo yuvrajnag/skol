@@ -338,12 +338,19 @@ export default function TeacherHomeScreen() {
           })}
 
           {primarySection ? (
-            <SecondaryButton
-              label="Post lesson (Diary, Homework & Bag)"
-              icon="create-outline"
-              tone="soft"
-              onPress={() => setLessonSheetOpen(true)}
-            />
+            <>
+              <SecondaryButton
+                label="Post lesson (Diary, Homework & Bag)"
+                icon="create-outline"
+                tone="soft"
+                onPress={() => setLessonSheetOpen(true)}
+              />
+              <SecondaryButton
+                label="Calendar, Syllabus & Notes"
+                icon="calendar-outline"
+                onPress={() => router.push('/tools?initialTab=academics')}
+              />
+            </>
           ) : null}
 
           {workspace && workspace.timetable.length > 0 ? (

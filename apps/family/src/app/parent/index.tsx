@@ -306,24 +306,59 @@ export default function ParentHomeScreen() {
 
           {/* Quick Day Overview Cards */}
           {hub ? (
-            <View style={styles.statGrid}>
-              <Pressable style={styles.flex} onPress={() => setTab('diary')}>
-                <StatTile
-                  label="Homework due"
-                  value={String(homeworkCount)}
-                  hint={`${hub.packMyBag.length} items for bag`}
-                  tone="accent"
-                />
-              </Pressable>
-              <Pressable style={styles.flex} onPress={() => setTab('fees')}>
-                <StatTile
-                  label="Fee balance"
-                  value={formatINR(totalDue)}
-                  hint={totalDue > 0 ? 'Due 15 Jul' : 'All settled'}
-                  tone={totalDue > 0 ? 'warn' : 'good'}
-                />
-              </Pressable>
-            </View>
+            <>
+              <View style={styles.statGrid}>
+                <Pressable style={styles.flex} onPress={() => setTab('diary')}>
+                  <StatTile
+                    label="Homework due"
+                    value={String(homeworkCount)}
+                    hint={`${hub.packMyBag.length} items for bag`}
+                    tone="accent"
+                  />
+                </Pressable>
+                <Pressable style={styles.flex} onPress={() => setTab('fees')}>
+                  <StatTile
+                    label="Fee balance"
+                    value={formatINR(totalDue)}
+                    hint={totalDue > 0 ? 'Due 15 Jul' : 'All settled'}
+                    tone={totalDue > 0 ? 'warn' : 'good'}
+                  />
+                </Pressable>
+              </View>
+
+              <View style={styles.rowGap}>
+                <View style={styles.flex}>
+                  <SecondaryButton
+                    label="Calendar & Events"
+                    icon="calendar-outline"
+                    onPress={() =>
+                      router.push(
+                        `/hub?studentId=${activeChild.student.id}&initialTab=calendar`,
+                      )
+                    }
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <SecondaryButton
+                    label="Syllabus & Notes"
+                    icon="library-outline"
+                    onPress={() =>
+                      router.push(
+                        `/hub?studentId=${activeChild.student.id}&initialTab=syllabus`,
+                      )
+                    }
+                  />
+                </View>
+              </View>
+
+              <SecondaryButton
+                label="Remarks & Photo Albums"
+                icon="images-outline"
+                onPress={() =>
+                  router.push(`/hub?studentId=${activeChild.student.id}&initialTab=albums`)
+                }
+              />
+            </>
           ) : null}
 
           {/* Today's Timetable snapshot */}

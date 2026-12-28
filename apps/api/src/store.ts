@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   DEFAULT_DEMO_DATE,
+  ExtendedModulesData,
   SchoolDataset,
   SchoolDate,
   SchoolModulesData,
+  createExtendedModulesSeed,
   createFortyStudentTestSection,
   createLakeviewModulesSeed,
   createLakeviewSeedData,
@@ -16,6 +18,7 @@ export interface PersistedApiState {
   includeFortyStudentSection: boolean;
   dataset: SchoolDataset;
   modules: SchoolModulesData;
+  extended: ExtendedModulesData;
 }
 
 export class JsonFileStore {
@@ -32,11 +35,11 @@ export class JsonFileStore {
       try {
         const raw = fs.readFileSync(this.filePath, 'utf8');
         const parsed = JSON.parse(raw) as Partial<PersistedApiState>;
-        if (parsed && parsed.dataset && parsed.demoDate && parsed.modules) {
+        if (parsed && parsed.dataset && parsed.demoDate && parsed.modules && parsed.extended) {
           return parsed as PersistedApiState;
         }
       } catch {
-        // Fall through to clean fictional seed if local dev JSON is outdated or corrupt.
+        // Re-seed if local dev store schema evolved.
       }
     }
     const fresh: PersistedApiState = {
@@ -44,6 +47,7 @@ export class JsonFileStore {
       includeFortyStudentSection: false,
       dataset: createLakeviewSeedData(DEFAULT_DEMO_DATE),
       modules: createLakeviewModulesSeed(DEFAULT_DEMO_DATE),
+      extended: createExtendedModulesSeed(DEFAULT_DEMO_DATE),
     };
     this.persist(fresh);
     return fresh;
@@ -69,22 +73,24 @@ export class JsonFileStore {
     return this.state.modules;
   }
 
+  getExtended(): ExtendedModulesData {
+    return this.state.extended;
+  }
+
   getDemoDate(): SchoolDate {
     return this.state.demoDate;
   }
 
   updateDataset(dataset: SchoolDataset): void {
-    this.persist({
-      ...this.state,
-      dataset,
-    });
+    this.persist({ ...this.state, dataset });
   }
 
   updateModules(modules: SchoolModulesData): void {
-    this.persist({
-      ...this.state,
-      modules,
-    });
+    this.persist({ ...this.state, modules });
+  }
+
+  updateExtended(extended: ExtendedModulesData): void {
+    this.persist({ ...this.state, extended });
   }
 
   setDemoDate(demoDate: SchoolDate): PersistedApiState {
@@ -96,6 +102,7 @@ export class JsonFileStore {
       includeFortyStudentSection: this.state.includeFortyStudentSection,
       dataset,
       modules: createLakeviewModulesSeed(demoDate),
+      extended: createExtendedModulesSeed(demoDate),
     });
     return this.state;
   }
@@ -115,6 +122,7 @@ export class JsonFileStore {
       includeFortyStudentSection: includeForty,
       dataset,
       modules: createLakeviewModulesSeed(demoDate),
+      extended: createExtendedModulesSeed(demoDate),
     });
     return this.state;
   }

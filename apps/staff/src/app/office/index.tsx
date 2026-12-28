@@ -379,6 +379,12 @@ export default function OfficeHomeScreen() {
       {/* TAB 3: STUDENT DIRECTORY */}
       {tab === 'students' && ops ? (
         <>
+          <SecondaryButton
+            label="Bulk CSV Student Import & Calendar"
+            icon="cloud-upload-outline"
+            tone="soft"
+            onPress={() => router.push('/tools?initialTab=import')}
+          />
           <View style={styles.searchWrap}>
             <Ionicons name="search" size={18} color={COLORS.muted} />
             <TextInput

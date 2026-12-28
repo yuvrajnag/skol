@@ -32,6 +32,7 @@ import {
   updateFollowUp,
 } from '@schoolchapter/domain';
 import { z } from 'zod';
+import { handleExtendedModuleRoute } from './extendedRoutes';
 import { handleSchoolModuleRoute } from './moduleRoutes';
 import { JsonFileStore } from './store';
 
@@ -712,6 +713,20 @@ export function createApiServer(options: ApiServerOptions): {
       });
       if (moduleResult.handled) {
         sendJson(res, moduleResult.status ?? 200, moduleResult.payload ?? {});
+        return;
+      }
+
+      const extendedResult = await handleExtendedModuleRoute({
+        method,
+        pathname,
+        date,
+        actor,
+        store,
+        now: nowFn(),
+        readBody: () => readJsonBody(req),
+      });
+      if (extendedResult.handled) {
+        sendJson(res, extendedResult.status ?? 200, extendedResult.payload ?? {});
         return;
       }
 

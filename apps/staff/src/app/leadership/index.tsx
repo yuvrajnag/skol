@@ -250,6 +250,23 @@ export default function LeadershipHomeScreen() {
             </SurfaceCard>
           ) : null}
 
+          <View style={styles.rowGap}>
+            <View style={styles.flex}>
+              <SecondaryButton
+                label="Calendar & Syllabus"
+                icon="calendar-outline"
+                onPress={() => router.push('/tools?initialTab=academics')}
+              />
+            </View>
+            <View style={styles.flex}>
+              <SecondaryButton
+                label="Import, WhatsApp & Settings"
+                icon="settings-outline"
+                onPress={() => router.push('/tools?initialTab=admin')}
+              />
+            </View>
+          </View>
+
           <View style={styles.metricsGrid}>
             <StatTile label={t.status.unmarked} value={String(activeCounts.unmarked)} />
             <StatTile label={t.status.absent} value={String(activeCounts.absent)} tone="danger" />
