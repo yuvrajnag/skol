@@ -1,0 +1,817 @@
+import {
+  AccessDeniedError,
+  ActorContext,
+  EXTRA_STAFF_IDS,
+  LAKEVIEW_IDS,
+  MarkOutcomeSchema,
+  SchoolDate,
+  addExpenseEntry,
+  assertCanEditRegister,
+  assertCanViewSection,
+  assertCanViewStudent,
+  assignSubstituteToPeriod,
+  buildPackMyBagChecklist,
+  computeFeeBalance,
+  computeStudentDayAttendance,
+  createAnnouncement,
+  createStaffLeaveRequest,
+  createStudentLeave,
+  getAssignedSectionIdsForTeacher,
+  getLinkedStudentIdsForGuardian,
+  getOwnStudentIdForStudentActor,
+  publishExamMarksForSection,
+  publishLessonPost,
+  recordFeePayment,
+  recordStaffPunch,
+  reportAlreadyPaid,
+  reviewStaffLeaveRequest,
+  reviewStudentLeave,
+  toggleAnnouncementRsvp,
+  toggleStudentHomeworkDone,
+  updatePayslipStatus,
+  upsertExamMark,
+} from '@schoolchapter/domain';
+import { z } from 'zod';
+import { JsonFileStore } from './store';
+
+const PublishLessonBody = z.object({
+  sectionId: z.string().min(1),
+  subject: z.string().trim().min(1),
+  chapter: z.string().trim().min(1),
+  topic: z.string().trim().min(1),
+  classwork: z.string().trim().min(1),
+  homeworkTitle: z.string().trim().optional(),
+  homeworkDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  materialsForTomorrow: z.array(z.string().trim().min(1)).default([]),
+});
+
+const HomeworkToggleBody = z.object({
+  lessonPostId: z.string().min(1),
+  studentId: z.string().min(1),
+  done: z.boolean(),
+});
+
+const FeePaymentBody = z.object({
+  feeLedgerItemId: z.string().min(1),
+  amount: z.number().positive(),
+  mode: z.enum(['cash', 'upi', 'bank']),
+  reference: z.string().trim().optional(),
+});
+
+const AlreadyPaidBody = z.object({
+  feeLedgerItemId: z.string().min(1),
+  reference: z.string().trim().min(2),
+});
+
+const ExpenseBody = z.object({
+  branchId: z.string().min(1),
+  category: z.string().trim().min(2),
+  payee: z.string().trim().min(2),
+  amount: z.number().positive(),
+});
+
+const UpsertMarkBody = z.object({
+  sectionId: z.string().min(1),
+  examName: z.string().trim().min(1),
+  subject: z.string().trim().min(1),
+  studentId: z.string().min(1),
+  maxMarks: z.number().positive(),
+  marksObtained: z.number().min(0).optional(),
+  outcome: MarkOutcomeSchema,
+  remark: z.string().trim().optional(),
+  submitForApproval: z.boolean().default(true),
+});
+
+const PublishMarksBody = z.object({
+  sectionId: z.string().min(1),
+  examName: z.string().trim().min(1),
+  subject: z.string().trim().min(1),
+});
+
+const StaffPunchBody = z.object({
+  action: z.enum(['check_in', 'check_out']),
+  timeLabel: z.string().min(4),
+});
+
+const StaffLeaveBody = z.object({
+  leaveType: z.enum(['paid', 'unpaid', 'casual']),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reason: z.string().trim().min(3),
+});
+
+const ReviewLeaveBody = z.object({
+  approve: z.boolean(),
+});
+
+const AssignSubstituteBody = z.object({
+  periodId: z.string().min(1),
+  substitutePersonId: z.string().min(1),
+});
+
+const PayslipActionBody = z.object({
+  action: z.enum(['release', 'mark_paid']),
+  paymentReference: z.string().trim().optional(),
+});
+
+const AnnouncementBody = z.object({
+  kind: z.enum(['circular', 'event']),
+  title: z.string().trim().min(2),
+  body: z.string().trim().min(3),
+  branchId: z.string().optional(),
+  eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+const StudentLeaveBody = z.object({
+  studentId: z.string().min(1),
+  fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reason: z.string().trim().min(3),
+});
+
+function resolvePersonName(store: JsonFileStore, personId: string): string {
+  if (personId === EXTRA_STAFF_IDS.personNaveen) return 'Naveen';
+  const person = store.getDataset().people.find((p) => p.id === personId);
+  return person?.fullName ?? 'Staff';
+}
+
+export interface ModuleRouteResult {
+  handled: boolean;
+  status?: number;
+  payload?: unknown;
+}
+
+export async function handleSchoolModuleRoute(args: {
+  method: string;
+  pathname: string;
+  date: SchoolDate;
+  actor: ActorContext;
+  store: JsonFileStore;
+  now: string;
+  readBody: () => Promise<unknown>;
+}): Promise<ModuleRouteResult> {
+  const { method, pathname, date, actor, store, now, readBody } = args;
+  const ds = store.getDataset();
+  const mod = store.getModules();
+
+  // --- FAMILY HUB (Parent & Student: Timetable, Diary, Homework, Catch-Up, Pack My Bag, Fees, Results, Announcements, Leave) ---
+  const familyHubMatch = /^\/family\/students\/([^/]+)\/hub$/.exec(pathname);
+  if (method === 'GET' && familyHubMatch) {
+    const studentId = decodeURIComponent(familyHubMatch[1]!);
+    assertCanViewStudent(ds, actor, studentId, date);
+
+    const student = ds.students.find((s) => s.id === studentId)!;
+    const enr = ds.enrolments.find((e) => e.studentId === studentId && e.status === 'active')!;
+    const branch = ds.branches.find((b) => b.id === enr.branchId);
+    const section = ds.sections.find((s) => s.id === enr.sectionId);
+    const attendance = computeStudentDayAttendance(ds, studentId, date)!;
+
+    const timetable = mod.timetable
+      .filter((p) => p.sectionId === enr.sectionId)
+      .sort((a, b) => a.periodNumber - b.periodNumber)
+      .map((p) => ({
+        ...p,
+        teacherName: resolvePersonName(store, p.teacherPersonId),
+        substituteName: p.substitutePersonId
+          ? resolvePersonName(store, p.substitutePersonId)
+          : undefined,
+      }));
+
+    const lessons = mod.lessons
+      .filter((l) => l.sectionId === enr.sectionId)
+      .map((l) => {
+        const comp = mod.homeworkCompletions.find(
+          (c) => c.lessonPostId === l.id && c.studentId === studentId,
+        );
+        return {
+          ...l,
+          authorName: resolvePersonName(store, l.authorPersonId),
+          homeworkStatus: comp?.status ?? 'pending',
+        };
+      });
+
+    const catchUpLessons = attendance.status === 'absent' ? lessons : [];
+    const packMyBag = buildPackMyBagChecklist(mod.lessons, enr.sectionId);
+
+    // Only PUBLISHED marks are visible to families and students (never drafts/submitted!)
+    const publishedResults = mod.examMarks.filter(
+      (m) => m.studentId === studentId && m.status === 'published',
+    );
+
+    // Announcements relevant to whole org or student's branch/section
+    const announcements = mod.announcements
+      .filter(
+        (a) =>
+          (!a.branchId || a.branchId === enr.branchId) &&
+          (!a.sectionId || a.sectionId === enr.sectionId),
+      )
+      .map((a) => ({
+        ...a,
+        authorName: resolvePersonName(store, a.authorPersonId),
+        hasRsvped: a.rsvpPersonIds.includes(actor.personId),
+      }));
+
+    // Fees & student leave are Guardian/Staff only (students never see payment actions or guardian notices)
+    const isGuardianOrStaff = actor.activeRole !== 'student';
+    const feeItems = isGuardianOrStaff
+      ? mod.feeLedger
+          .filter((f) => f.studentId === studentId)
+          .map((f) => ({ ...f, balance: computeFeeBalance(f) }))
+      : [];
+    const feeReceipts = isGuardianOrStaff
+      ? mod.feeReceipts.filter((r) => r.studentId === studentId)
+      : [];
+    const leaveRequests = isGuardianOrStaff
+      ? mod.studentLeaves.filter((l) => l.studentId === studentId)
+      : [];
+
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        date,
+        student: {
+          id: student.id,
+          fullName: student.fullName,
+          preferredName: student.preferredName,
+          admissionId: student.admissionId,
+        },
+        branchName: branch?.name ?? '',
+        sectionId: enr.sectionId,
+        sectionName: section?.name ?? '',
+        rollNumber: enr.rollNumber,
+        attendance,
+        timetable,
+        lessons,
+        catchUpLessons,
+        packMyBag,
+        publishedResults,
+        announcements,
+        feeItems,
+        feeReceipts,
+        leaveRequests,
+      },
+    };
+  }
+
+  // Student or guardian toggles homework self-reported done
+  if (method === 'POST' && pathname === '/family/homework/toggle') {
+    const body = HomeworkToggleBody.parse(await readBody());
+    assertCanViewStudent(ds, actor, body.studentId, date);
+    if (actor.activeRole === 'student') {
+      const own = getOwnStudentIdForStudentActor(ds, actor);
+      if (own !== body.studentId) throw new AccessDeniedError();
+    }
+    const res = toggleStudentHomeworkDone(mod, {
+      organisationId: actor.organisationId,
+      lessonPostId: body.lessonPostId,
+      studentId: body.studentId,
+      done: body.done,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { completion: res.completion } };
+  }
+
+  // Guardian flags "Already paid" on a fee item
+  if (method === 'POST' && pathname === '/family/fees/already-paid') {
+    if (actor.activeRole !== 'guardian') {
+      throw new AccessDeniedError('Only a parent or guardian can submit payment references.');
+    }
+    const body = AlreadyPaidBody.parse(await readBody());
+    const item = mod.feeLedger.find((f) => f.id === body.feeLedgerItemId);
+    if (!item || !getLinkedStudentIdsForGuardian(ds, actor).includes(item.studentId)) {
+      throw new AccessDeniedError();
+    }
+    const nextMod = reportAlreadyPaid(mod, {
+      feeLedgerItemId: body.feeLedgerItemId,
+      reference: body.reference,
+      now,
+    });
+    store.updateModules(nextMod);
+    return { handled: true, status: 200, payload: { ok: true } };
+  }
+
+  // Guardian submits student leave request
+  if (method === 'POST' && pathname === '/family/leave') {
+    if (actor.activeRole !== 'guardian') {
+      throw new AccessDeniedError('Only a parent or guardian can submit a leave request.');
+    }
+    const body = StudentLeaveBody.parse(await readBody());
+    if (!getLinkedStudentIdsForGuardian(ds, actor).includes(body.studentId)) {
+      throw new AccessDeniedError();
+    }
+    const enr = ds.enrolments.find((e) => e.studentId === body.studentId && e.status === 'active')!;
+    const res = createStudentLeave(mod, {
+      organisationId: actor.organisationId,
+      branchId: enr.branchId,
+      sectionId: enr.sectionId,
+      studentId: body.studentId,
+      guardianPersonId: actor.personId,
+      fromDate: body.fromDate,
+      toDate: body.toDate,
+      reason: body.reason,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { request: res.request } };
+  }
+
+  // Guardian RSVPs to an event
+  const rsvpMatch = /^\/family\/announcements\/([^/]+)\/rsvp$/.exec(pathname);
+  if (method === 'POST' && rsvpMatch) {
+    if (actor.activeRole !== 'guardian') {
+      throw new AccessDeniedError('Only a parent or guardian can RSVP.');
+    }
+    const announcementId = decodeURIComponent(rsvpMatch[1]!);
+    const nextMod = toggleAnnouncementRsvp(mod, { announcementId, personId: actor.personId });
+    store.updateModules(nextMod);
+    return { handled: true, status: 200, payload: { ok: true } };
+  }
+
+  // --- TEACHER WORKSPACE (Timetable, Lessons, Exams, Staff Check-in, Leave, Payslips) ---
+  if (method === 'GET' && pathname === '/teacher/workspace') {
+    if (actor.activeContext !== 'staff' || actor.activeRole !== 'teacher') {
+      throw new AccessDeniedError();
+    }
+    const sectionIds = getAssignedSectionIdsForTeacher(ds, actor, date);
+    const timetable = mod.timetable
+      .filter(
+        (p) =>
+          p.teacherPersonId === actor.personId ||
+          p.substitutePersonId === actor.personId ||
+          sectionIds.includes(p.sectionId),
+      )
+      .sort((a, b) => a.periodNumber - b.periodNumber)
+      .map((p) => ({
+        ...p,
+        sectionName: ds.sections.find((s) => s.id === p.sectionId)?.name ?? '',
+        teacherName: resolvePersonName(store, p.teacherPersonId),
+        substituteName: p.substitutePersonId
+          ? resolvePersonName(store, p.substitutePersonId)
+          : undefined,
+      }));
+
+    const lessons = mod.lessons
+      .filter((l) => sectionIds.includes(l.sectionId))
+      .map((l) => ({
+        ...l,
+        sectionName: ds.sections.find((s) => s.id === l.sectionId)?.name ?? '',
+        authorName: resolvePersonName(store, l.authorPersonId),
+      }));
+
+    const examMarks = mod.examMarks
+      .filter((m) => sectionIds.includes(m.sectionId))
+      .map((m) => ({
+        ...m,
+        studentName: ds.students.find((s) => s.id === m.studentId)?.fullName ?? '',
+        sectionName: ds.sections.find((s) => s.id === m.sectionId)?.name ?? '',
+      }));
+
+    const staffAttendance = mod.staffAttendance.find(
+      (a) => a.personId === actor.personId && a.date === date,
+    );
+    const leaveBalance =
+      mod.staffLeaveBalances.find((b) => b.personId === actor.personId)?.paidDaysRemaining ?? 0;
+    const myLeaves = mod.staffLeaves.filter((l) => l.personId === actor.personId);
+    const myPayslips = mod.payslips.filter(
+      (p) => p.personId === actor.personId && p.approvalStatus === 'released',
+    );
+
+    const students = ds.enrolments
+      .filter((e) => sectionIds.includes(e.sectionId) && e.status === 'active')
+      .sort((a, b) => a.rollNumber.localeCompare(b.rollNumber, 'en', { numeric: true }))
+      .map((e) => {
+        const st = ds.students.find((s) => s.id === e.studentId)!;
+        return {
+          studentId: st.id,
+          fullName: st.fullName,
+          rollNumber: e.rollNumber,
+          sectionId: e.sectionId,
+        };
+      });
+
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        date,
+        timetable,
+        lessons,
+        examMarks,
+        students,
+        staffAttendance,
+        leaveBalance,
+        myLeaves,
+        myPayslips,
+      },
+    };
+  }
+
+  // Teacher publishes one lesson post ("Teach once, use everywhere")
+  if (method === 'POST' && pathname === '/teacher/lessons') {
+    const body = PublishLessonBody.parse(await readBody());
+    assertCanEditRegister(ds, actor, body.sectionId, date);
+    const section = ds.sections.find((s) => s.id === body.sectionId)!;
+    const res = publishLessonPost(mod, {
+      organisationId: actor.organisationId,
+      branchId: section.branchId,
+      sectionId: section.id,
+      date,
+      subject: body.subject,
+      chapter: body.chapter,
+      topic: body.topic,
+      classwork: body.classwork,
+      homeworkTitle: body.homeworkTitle || undefined,
+      homeworkDueDate: body.homeworkDueDate,
+      materialsForTomorrow: body.materialsForTomorrow,
+      authorPersonId: actor.personId,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { lesson: res.lesson } };
+  }
+
+  // Teacher saves/submits exam marks
+  if (method === 'POST' && pathname === '/teacher/marks') {
+    const body = UpsertMarkBody.parse(await readBody());
+    assertCanViewSection(ds, actor, body.sectionId, date);
+    const section = ds.sections.find((s) => s.id === body.sectionId)!;
+    const res = upsertExamMark(mod, {
+      organisationId: actor.organisationId,
+      branchId: section.branchId,
+      sectionId: section.id,
+      examName: body.examName,
+      subject: body.subject,
+      studentId: body.studentId,
+      maxMarks: body.maxMarks,
+      marksObtained: body.marksObtained,
+      outcome: body.outcome,
+      remark: body.remark,
+      submitForApproval: body.submitForApproval,
+      actorPersonId: actor.personId,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { entry: res.entry } };
+  }
+
+  // Staff self check-in / check-out
+  if (method === 'POST' && pathname === '/staff/attendance/punch') {
+    if (actor.activeContext !== 'staff') throw new AccessDeniedError();
+    const body = StaffPunchBody.parse(await readBody());
+    const res = recordStaffPunch(mod, {
+      organisationId: actor.organisationId,
+      branchId: actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur,
+      personId: actor.personId,
+      date,
+      action: body.action,
+      timeLabel: body.timeLabel,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { record: res.record } };
+  }
+
+  // Staff submits leave request
+  if (method === 'POST' && pathname === '/staff/leave') {
+    if (actor.activeContext !== 'staff') throw new AccessDeniedError();
+    const body = StaffLeaveBody.parse(await readBody());
+    const res = createStaffLeaveRequest(mod, {
+      organisationId: actor.organisationId,
+      branchId: actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur,
+      personId: actor.personId,
+      leaveType: body.leaveType,
+      date: body.date,
+      reason: body.reason,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { leave: res.leave } };
+  }
+
+  // --- OFFICE & LEADERSHIP MODULES (Fees, Expenses, Students, Announcements, Leaves, Substitutes, Payroll) ---
+  if (method === 'GET' && pathname === '/staff/operations') {
+    if (
+      actor.activeContext !== 'staff' ||
+      (actor.activeRole !== 'office' &&
+        actor.activeRole !== 'principal' &&
+        actor.activeRole !== 'owner')
+    ) {
+      throw new AccessDeniedError();
+    }
+
+    const branchScope = actor.activeRole === 'owner' ? null : actor.activeBranchId ?? null;
+    const inScope = (branchId?: string) => !branchScope || !branchId || branchId === branchScope;
+
+    const feeItems = mod.feeLedger
+      .filter((f) => inScope(f.branchId))
+      .map((f) => {
+        const st = ds.students.find((s) => s.id === f.studentId);
+        const enr = ds.enrolments.find((e) => e.studentId === f.studentId && e.status === 'active');
+        const sec = ds.sections.find((s) => s.id === enr?.sectionId);
+        const br = ds.branches.find((b) => b.id === f.branchId);
+        return {
+          ...f,
+          studentName: st?.fullName ?? '',
+          admissionId: st?.admissionId ?? '',
+          sectionName: sec?.name ?? '',
+          branchName: br?.name ?? '',
+          balance: computeFeeBalance(f),
+        };
+      });
+
+    const totalBilled = feeItems.reduce((s, f) => s + f.billedAmount - f.concessionAmount, 0);
+    const totalCollected = feeItems.reduce((s, f) => s + f.paidAmount, 0);
+    const totalOutstanding = feeItems.reduce((s, f) => s + f.balance, 0);
+
+    const expenses = mod.expenses
+      .filter((e) => inScope(e.branchId))
+      .map((e) => ({
+        ...e,
+        branchName: ds.branches.find((b) => b.id === e.branchId)?.name ?? '',
+      }));
+    const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
+
+    const students = ds.enrolments
+      .filter((e) => e.status === 'active' && inScope(e.branchId))
+      .map((e) => {
+        const st = ds.students.find((s) => s.id === e.studentId)!;
+        const sec = ds.sections.find((s) => s.id === e.sectionId);
+        const br = ds.branches.find((b) => b.id === e.branchId);
+        const link = ds.guardianLinks.find((l) => l.studentId === st.id && l.active);
+        const guardian = link ? ds.people.find((p) => p.id === link.guardianPersonId) : undefined;
+        const att = computeStudentDayAttendance(ds, st.id, date);
+        const bal = mod.feeLedger
+          .filter((f) => f.studentId === st.id)
+          .reduce((s, f) => s + computeFeeBalance(f), 0);
+        return {
+          studentId: st.id,
+          admissionId: st.admissionId,
+          fullName: st.fullName,
+          rollNumber: e.rollNumber,
+          sectionId: e.sectionId,
+          sectionName: sec?.name ?? '',
+          branchName: br?.name ?? '',
+          guardianName: guardian?.fullName,
+          status: att?.status ?? 'unmarked',
+          feeBalance: bal,
+        };
+      });
+
+    const announcements = mod.announcements
+      .filter((a) => inScope(a.branchId))
+      .map((a) => ({
+        ...a,
+        authorName: resolvePersonName(store, a.authorPersonId),
+        rsvpCount: a.rsvpPersonIds.length,
+      }));
+
+    const studentLeaves = mod.studentLeaves
+      .filter((l) => inScope(l.branchId))
+      .map((l) => ({
+        ...l,
+        studentName: ds.students.find((s) => s.id === l.studentId)?.fullName ?? '',
+        sectionName: ds.sections.find((s) => s.id === l.sectionId)?.name ?? '',
+      }));
+
+    const submittedExamGroups = Array.from(
+      new Map(
+        mod.examMarks
+          .filter((m) => inScope(m.branchId))
+          .map((m) => [
+            `${m.sectionId}::${m.examName}::${m.subject}`,
+            {
+              sectionId: m.sectionId,
+              sectionName: ds.sections.find((s) => s.id === m.sectionId)?.name ?? '',
+              branchName: ds.branches.find((b) => b.id === m.branchId)?.name ?? '',
+              examName: m.examName,
+              subject: m.subject,
+              pendingCount: mod.examMarks.filter(
+                (x) =>
+                  x.sectionId === m.sectionId &&
+                  x.examName === m.examName &&
+                  x.subject === m.subject &&
+                  x.status === 'submitted',
+              ).length,
+              publishedCount: mod.examMarks.filter(
+                (x) =>
+                  x.sectionId === m.sectionId &&
+                  x.examName === m.examName &&
+                  x.subject === m.subject &&
+                  x.status === 'published',
+              ).length,
+            },
+          ]),
+      ).values(),
+    );
+
+    const staffAttendance = mod.staffAttendance
+      .filter((a) => inScope(a.branchId))
+      .map((a) => ({
+        ...a,
+        employeeName: resolvePersonName(store, a.personId),
+      }));
+
+    const staffLeaves = mod.staffLeaves
+      .filter((l) => inScope(l.branchId))
+      .map((l) => ({
+        ...l,
+        employeeName: resolvePersonName(store, l.personId),
+      }));
+
+    const uncoveredPeriods = mod.timetable
+      .filter((p) => inScope(p.branchId) && p.needsCover)
+      .map((p) => ({
+        ...p,
+        sectionName: ds.sections.find((s) => s.id === p.sectionId)?.name ?? '',
+        teacherName: resolvePersonName(store, p.teacherPersonId),
+      }));
+
+    const substituteCandidates = [
+      { personId: EXTRA_STAFF_IDS.personNaveen, fullName: 'Naveen (Eligible · Free)' },
+      { personId: LAKEVIEW_IDS.personTeacherMadhapur7B, fullName: 'Suresh' },
+    ];
+
+    const payslips =
+      actor.activeRole === 'owner' || actor.activeRole === 'principal'
+        ? mod.payslips.filter((p) => inScope(p.branchId))
+        : [];
+
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        date,
+        finance: {
+          totalBilled,
+          totalCollected,
+          totalOutstanding,
+          totalExpenses,
+          feeItems,
+          receipts: mod.feeReceipts.filter((r) => inScope(r.branchId)),
+          expenses,
+        },
+        students,
+        announcements,
+        studentLeaves,
+        submittedExamGroups,
+        people: {
+          staffAttendance,
+          staffLeaves,
+          uncoveredPeriods,
+          substituteCandidates,
+          payslips,
+        },
+      },
+    };
+  }
+
+  // Office/Owner records fee payment
+  if (method === 'POST' && pathname === '/staff/fees/pay') {
+    if (actor.activeRole !== 'office' && actor.activeRole !== 'owner') {
+      throw new AccessDeniedError();
+    }
+    const body = FeePaymentBody.parse(await readBody());
+    const res = recordFeePayment(mod, {
+      feeLedgerItemId: body.feeLedgerItemId,
+      amount: body.amount,
+      mode: body.mode,
+      reference: body.reference,
+      recordedByPersonId: actor.personId,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { receipt: res.receipt } };
+  }
+
+  // Office/Owner records expense
+  if (method === 'POST' && pathname === '/staff/expenses') {
+    if (
+      actor.activeRole !== 'office' &&
+      actor.activeRole !== 'principal' &&
+      actor.activeRole !== 'owner'
+    ) {
+      throw new AccessDeniedError();
+    }
+    const body = ExpenseBody.parse(await readBody());
+    const res = addExpenseEntry(mod, {
+      organisationId: actor.organisationId,
+      branchId: body.branchId,
+      category: body.category,
+      payee: body.payee,
+      amount: body.amount,
+      date,
+      recordedByPersonId: actor.personId,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { expense: res.expense } };
+  }
+
+  // Office/Principal/Owner publishes announcement or event
+  if (method === 'POST' && pathname === '/staff/announcements') {
+    if (
+      actor.activeRole !== 'office' &&
+      actor.activeRole !== 'principal' &&
+      actor.activeRole !== 'owner'
+    ) {
+      throw new AccessDeniedError();
+    }
+    const body = AnnouncementBody.parse(await readBody());
+    const res = createAnnouncement(mod, {
+      organisationId: actor.organisationId,
+      branchId: body.branchId ?? actor.activeBranchId,
+      kind: body.kind,
+      title: body.title,
+      body: body.body,
+      eventDate: body.eventDate,
+      authorPersonId: actor.personId,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { announcement: res.announcement } };
+  }
+
+  // Principal/Owner approves & publishes submitted exam marks
+  if (method === 'POST' && pathname === '/staff/exams/publish') {
+    if (actor.activeRole !== 'principal' && actor.activeRole !== 'owner') {
+      throw new AccessDeniedError('Only the Principal or Owner can publish report cards.');
+    }
+    const body = PublishMarksBody.parse(await readBody());
+    const res = publishExamMarksForSection(mod, {
+      sectionId: body.sectionId,
+      examName: body.examName,
+      subject: body.subject,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { publishedCount: res.publishedCount } };
+  }
+
+  // Review student leave
+  const stLeaveMatch = /^\/staff\/student-leaves\/([^/]+)$/.exec(pathname);
+  if (method === 'POST' && stLeaveMatch) {
+    if (
+      actor.activeRole !== 'office' &&
+      actor.activeRole !== 'principal' &&
+      actor.activeRole !== 'owner'
+    ) {
+      throw new AccessDeniedError();
+    }
+    const requestId = decodeURIComponent(stLeaveMatch[1]!);
+    const body = ReviewLeaveBody.parse(await readBody());
+    const nextMod = reviewStudentLeave(mod, {
+      requestId,
+      approve: body.approve,
+      reviewerPersonId: actor.personId,
+    });
+    store.updateModules(nextMod);
+    return { handled: true, status: 200, payload: { ok: true } };
+  }
+
+  // Principal/Owner approves/declines staff leave
+  const staffLeaveMatch = /^\/staff\/leaves\/([^/]+)$/.exec(pathname);
+  if (method === 'POST' && staffLeaveMatch) {
+    if (actor.activeRole !== 'principal' && actor.activeRole !== 'owner') {
+      throw new AccessDeniedError();
+    }
+    const leaveId = decodeURIComponent(staffLeaveMatch[1]!);
+    const body = ReviewLeaveBody.parse(await readBody());
+    const res = reviewStaffLeaveRequest(mod, {
+      leaveId,
+      approve: body.approve,
+      reviewerPersonId: actor.personId,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { leave: res.leave } };
+  }
+
+  // Principal/Owner assigns substitute teacher
+  if (method === 'POST' && pathname === '/staff/substitutes') {
+    if (actor.activeRole !== 'principal' && actor.activeRole !== 'owner') {
+      throw new AccessDeniedError();
+    }
+    const body = AssignSubstituteBody.parse(await readBody());
+    const res = assignSubstituteToPeriod(mod, body);
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { period: res.period } };
+  }
+
+  // Owner/Principal releases or settles payslip
+  const payslipMatch = /^\/staff\/payslips\/([^/]+)$/.exec(pathname);
+  if (method === 'POST' && payslipMatch) {
+    if (actor.activeRole !== 'principal' && actor.activeRole !== 'owner') {
+      throw new AccessDeniedError();
+    }
+    const payslipId = decodeURIComponent(payslipMatch[1]!);
+    const body = PayslipActionBody.parse(await readBody());
+    const res = updatePayslipStatus(mod, {
+      payslipId,
+      action: body.action,
+      paymentReference: body.paymentReference,
+      now,
+    });
+    store.updateModules(res.modules);
+    return { handled: true, status: 200, payload: { payslip: res.payslip } };
+  }
+
+  return { handled: false };
+}

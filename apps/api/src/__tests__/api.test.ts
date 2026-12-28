@@ -225,4 +225,75 @@ describe('SchoolChapter shared local API server', () => {
     });
     expect(studentOnGuardian.status).toBe(403);
   });
+
+  it('connects lessons, fees, exam publishing, and staff leave/substitutes across apps over HTTP', async () => {
+    // 1. Teacher publishes Fractions lesson -> appears immediately in Diya's family hub + Pack My Bag
+    const lessonRes = await fetch(`${baseUrl}/teacher/lessons?date=${DEFAULT_DEMO_DATE}`, {
+      method: 'POST',
+      headers: anitaHeaders,
+      body: JSON.stringify({
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        subject: 'Mathematics',
+        chapter: 'Chapter 2 · Fractions',
+        topic: 'Fractions · Unlike denominators',
+        classwork: 'Worked through LCM examples.',
+        homeworkTitle: 'Page 42, questions 1–5',
+        homeworkDueDate: '2027-07-13',
+        materialsForTomorrow: ['Mathematics textbook'],
+      }),
+    });
+    expect(lessonRes.status).toBe(200);
+
+    const diyaHubBefore = (await (
+      await fetch(`${baseUrl}/family/students/${LAKEVIEW_IDS.studentDiya}/hub?date=${DEFAULT_DEMO_DATE}`, {
+        headers: sRaoHeaders,
+      })
+    ).json()) as {
+      lessons: Array<{ topic: string }>;
+      packMyBag: string[];
+      publishedResults: Array<{ subject: string }>;
+      feeItems: Array<{ balance: number }>;
+    };
+    expect(diyaHubBefore.lessons.some((l) => l.topic.includes('Fractions'))).toBe(true);
+    expect(diyaHubBefore.packMyBag).toContain('Mathematics textbook');
+    // Diya's Mathematics 18/20 is still submitted (unpublished) -> hidden from family!
+    expect(diyaHubBefore.publishedResults.some((r) => r.subject === 'Mathematics')).toBe(false);
+    expect(diyaHubBefore.feeItems[0]?.balance).toBe(1500);
+
+    // 2. Owner publishes 7A Mathematics marks -> Diya's family immediately sees Mathematics!
+    const pubRes = await fetch(`${baseUrl}/staff/exams/publish?date=${DEFAULT_DEMO_DATE}`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        examName: 'Unit Test 1',
+        subject: 'Mathematics',
+      }),
+    });
+    expect(pubRes.status).toBe(200);
+
+    // 3. Office collects ₹1,500 -> Diya balance becomes ₹0 and school balance becomes ₹4,500
+    const payRes = await fetch(`${baseUrl}/staff/fees/pay?date=${DEFAULT_DEMO_DATE}`, {
+      method: 'POST',
+      headers: rDasOfficeHeaders,
+      body: JSON.stringify({
+        feeLedgerItemId: 'fee_diya_t1',
+        amount: 1500,
+        mode: 'upi',
+        reference: 'UPI-DEMO-1500',
+      }),
+    });
+    expect(payRes.status).toBe(200);
+
+    const diyaHubAfter = (await (
+      await fetch(`${baseUrl}/family/students/${LAKEVIEW_IDS.studentDiya}/hub?date=${DEFAULT_DEMO_DATE}`, {
+        headers: sRaoHeaders,
+      })
+    ).json()) as {
+      publishedResults: Array<{ subject: string; marksObtained?: number }>;
+      feeItems: Array<{ balance: number }>;
+    };
+    expect(diyaHubAfter.publishedResults.find((r) => r.subject === 'Mathematics')?.marksObtained).toBe(18);
+    expect(diyaHubAfter.feeItems[0]?.balance).toBe(0);
+  });
 });

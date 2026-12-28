@@ -4,7 +4,9 @@ import {
   DEFAULT_DEMO_DATE,
   SchoolDataset,
   SchoolDate,
+  SchoolModulesData,
   createFortyStudentTestSection,
+  createLakeviewModulesSeed,
   createLakeviewSeedData,
   dispatchDueNotices,
 } from '@schoolchapter/domain';
@@ -13,6 +15,7 @@ export interface PersistedApiState {
   demoDate: SchoolDate;
   includeFortyStudentSection: boolean;
   dataset: SchoolDataset;
+  modules: SchoolModulesData;
 }
 
 export class JsonFileStore {
@@ -28,18 +31,19 @@ export class JsonFileStore {
     if (this.filePath && fs.existsSync(this.filePath)) {
       try {
         const raw = fs.readFileSync(this.filePath, 'utf8');
-        const parsed = JSON.parse(raw) as PersistedApiState;
-        if (parsed && parsed.dataset && parsed.demoDate) {
-          return parsed;
+        const parsed = JSON.parse(raw) as Partial<PersistedApiState>;
+        if (parsed && parsed.dataset && parsed.demoDate && parsed.modules) {
+          return parsed as PersistedApiState;
         }
       } catch {
-        // Fall through to clean fictional seed if local dev JSON is corrupt.
+        // Fall through to clean fictional seed if local dev JSON is outdated or corrupt.
       }
     }
     const fresh: PersistedApiState = {
       demoDate: DEFAULT_DEMO_DATE,
       includeFortyStudentSection: false,
       dataset: createLakeviewSeedData(DEFAULT_DEMO_DATE),
+      modules: createLakeviewModulesSeed(DEFAULT_DEMO_DATE),
     };
     this.persist(fresh);
     return fresh;
@@ -61,6 +65,10 @@ export class JsonFileStore {
     return this.state.dataset;
   }
 
+  getModules(): SchoolModulesData {
+    return this.state.modules;
+  }
+
   getDemoDate(): SchoolDate {
     return this.state.demoDate;
   }
@@ -72,6 +80,13 @@ export class JsonFileStore {
     });
   }
 
+  updateModules(modules: SchoolModulesData): void {
+    this.persist({
+      ...this.state,
+      modules,
+    });
+  }
+
   setDemoDate(demoDate: SchoolDate): PersistedApiState {
     const dataset = this.state.includeFortyStudentSection
       ? createFortyStudentTestSection(demoDate)
@@ -80,6 +95,7 @@ export class JsonFileStore {
       demoDate,
       includeFortyStudentSection: this.state.includeFortyStudentSection,
       dataset,
+      modules: createLakeviewModulesSeed(demoDate),
     });
     return this.state;
   }
@@ -98,6 +114,7 @@ export class JsonFileStore {
       demoDate,
       includeFortyStudentSection: includeForty,
       dataset,
+      modules: createLakeviewModulesSeed(demoDate),
     });
     return this.state;
   }

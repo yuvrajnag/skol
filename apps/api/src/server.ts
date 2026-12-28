@@ -32,6 +32,7 @@ import {
   updateFollowUp,
 } from '@schoolchapter/domain';
 import { z } from 'zod';
+import { handleSchoolModuleRoute } from './moduleRoutes';
 import { JsonFileStore } from './store';
 
 export interface DemoPersona {
@@ -696,6 +697,21 @@ export function createApiServer(options: ApiServerOptions): {
           notices,
           followUps,
         });
+        return;
+      }
+
+      // --- FULL SCHOOL MODULES (Timetable, Lessons, Homework, Fees, Exams, Staff Leave, Substitutes, Payroll) ---
+      const moduleResult = await handleSchoolModuleRoute({
+        method,
+        pathname,
+        date,
+        actor,
+        store,
+        now: nowFn(),
+        readBody: () => readJsonBody(req),
+      });
+      if (moduleResult.handled) {
+        sendJson(res, moduleResult.status ?? 200, moduleResult.payload ?? {});
         return;
       }
 
