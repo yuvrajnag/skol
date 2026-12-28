@@ -10,14 +10,13 @@ import {
   PlusJakartaSans_600SemiBold,
   PlusJakartaSans_700Bold,
 } from '@expo-google-fonts/plus-jakarta-sans';
-import { COLORS } from '@schoolchapter/ui';
+import { AppProvider, COLORS, I18nProvider } from '@schoolchapter/ui';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { STAFF_BRAND } from '../config/brand';
 
 export default function StaffRootLayout() {
   const [fontsLoaded] = useFonts({
@@ -41,15 +40,17 @@ export default function StaffRootLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: COLORS.white },
-        }}
-      >
-        <Stack.Screen name="index" options={{ title: STAFF_BRAND.appName }} />
-      </Stack>
+      <I18nProvider>
+        <AppProvider>
+          <StatusBar style="dark" />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: COLORS.white },
+            }}
+          />
+        </AppProvider>
+      </I18nProvider>
     </SafeAreaProvider>
   );
 }
