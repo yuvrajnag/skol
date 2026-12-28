@@ -36,7 +36,7 @@ import {
   TeachingAssignmentSchema,
   Acknowledgement,
   AcknowledgementSchema,
-} from '../types/index.js';
+} from '../types/index';
 
 export const DEFAULT_DEMO_DATE: SchoolDate = '2027-07-12';
 export const DEMO_BASE_TIMESTAMP = '2027-07-12T03:45:00.000Z'; // 09:15 IST

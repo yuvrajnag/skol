@@ -1,11 +1,11 @@
-import { SchoolDataset } from '../fixtures/lakeview.js';
-import { addMinutes } from '../formatting/india.js';
+import { SchoolDataset } from '../fixtures/lakeview';
+import { addMinutes } from '../formatting/india';
 import {
   ActorContext,
   assertCanAcknowledgeNotice,
   assertCanEditRegister,
   assertCanManageFollowUp,
-} from '../permissions/guards.js';
+} from '../permissions/guards';
 import {
   Acknowledgement,
   AcknowledgementAction,
@@ -26,7 +26,7 @@ import {
   RegisterRevisionSchema,
   RegisterSchema,
   SchoolDate,
-} from '../types/index.js';
+} from '../types/index';
 
 export const NOTICE_CORRECTION_WINDOW_MINUTES = 5;
 

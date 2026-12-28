@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IsoTimestampSchema, LanguageCodeSchema, SchoolDateSchema } from './common.js';
+import { IsoTimestampSchema, LanguageCodeSchema, SchoolDateSchema } from './common';
 
 export const OrganisationSchema = z
   .object({

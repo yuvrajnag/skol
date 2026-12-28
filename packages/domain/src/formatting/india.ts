@@ -1,4 +1,4 @@
-import { IsoTimestamp, LanguageCode, SchoolDate } from '../types/index.js';
+import { IsoTimestamp, LanguageCode, SchoolDate } from '../types/index';
 
 /** Formats numbers using Indian digit grouping (e.g. 10008000 -> "1,00,08,000"). */
 export function formatIndianNumber(value: number): string {

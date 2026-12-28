@@ -5,7 +5,7 @@ import {
   RoleSchema,
   SchoolDateSchema,
   SyncStatusSchema,
-} from './common.js';
+} from './common';
 
 export const AttendanceStatusSchema = z.enum([
   'unmarked',

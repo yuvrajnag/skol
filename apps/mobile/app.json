@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Daybook",
+    "slug": "daybook",
+    "scheme": "daybook",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#FAFAF5"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "app.daybook.school",
+      "permissions": [],
+      "adaptiveIcon": {
+        "backgroundColor": "#14453D",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font"
+    ]
+  }
+}

@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import {
   AttendanceStatusSchema,
-} from './attendance.js';
+} from './attendance';
 import {
   IdempotencyKeySchema,
   IsoTimestampSchema,
   RoleSchema,
   SchoolDateSchema,
-} from './common.js';
+} from './common';
 
 export const NoticeTypeSchema = z.enum(['absence', 'absence_correction']);
 export type NoticeType = z.infer<typeof NoticeTypeSchema>;

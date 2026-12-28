@@ -1,4 +1,4 @@
-import { SchoolDataset } from '../fixtures/lakeview.js';
+import { SchoolDataset } from '../fixtures/lakeview';
 import {
   AttendanceStatus,
   IsoTimestamp,
@@ -6,7 +6,7 @@ import {
   RegisterStatus,
   SchoolDate,
   SyncStatus,
-} from '../types/index.js';
+} from '../types/index';
 
 export interface AttendanceCounts {
   enrolled: number;

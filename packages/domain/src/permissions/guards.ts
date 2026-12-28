@@ -1,10 +1,10 @@
-import { SchoolDataset } from '../fixtures/lakeview.js';
+import { SchoolDataset } from '../fixtures/lakeview';
 import {
   Notice,
   Role,
   SchoolDate,
   WorkspaceContext,
-} from '../types/index.js';
+} from '../types/index';
 
 export interface ActorContext {
   organisationId: string;

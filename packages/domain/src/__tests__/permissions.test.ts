@@ -15,7 +15,7 @@ import {
   canViewSection,
   canViewStudent,
   createLakeviewSeedData,
-} from '../index.js';
+} from '../index';
 
 const anitaTeacher: ActorContext = {
   organisationId: LAKEVIEW_IDS.org,

@@ -3,9 +3,9 @@ import {
   OrganisationAttendanceSummary,
   SectionAttendanceSummary,
   StudentDayAttendance,
-} from '../calculations/attendance.js';
-import { SchoolDataset } from '../fixtures/lakeview.js';
-import { ActorContext } from '../permissions/guards.js';
+} from '../calculations/attendance';
+import { SchoolDataset } from '../fixtures/lakeview';
+import { ActorContext } from '../permissions/guards';
 import {
   CorrectRegisterEntryInput,
   CorrectRegisterEntryResult,
@@ -14,7 +14,7 @@ import {
   SubmitRegisterInput,
   SubmitRegisterResult,
   UpdateFollowUpInput,
-} from '../rules/attendanceEngine.js';
+} from '../rules/attendanceEngine';
 import {
   Acknowledgement,
   FollowUp,
@@ -27,7 +27,7 @@ import {
   SchoolDate,
   Section,
   Student,
-} from '../types/index.js';
+} from '../types/index';
 
 export interface SectionRosterRow {
   student: Student;

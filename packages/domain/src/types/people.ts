@@ -5,7 +5,7 @@ import {
   RoleSchema,
   SchoolDateSchema,
   WorkspaceContextSchema,
-} from './common.js';
+} from './common';
 
 export const PersonSchema = z
   .object({

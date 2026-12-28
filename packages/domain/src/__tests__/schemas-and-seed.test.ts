@@ -6,7 +6,7 @@ import {
   createFortyStudentTestSection,
   createLakeviewSeedData,
   isSingleBranchOrganisation,
-} from '../index.js';
+} from '../index';
 
 describe('domain schemas and Lakeview seed data', () => {
   it('seeds Lakeview School with 2 branches, 4 sections, and 22 students', () => {

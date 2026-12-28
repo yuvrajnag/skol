@@ -21,7 +21,7 @@ import {
   sumAttendanceCounts,
   syncPendingRegisters,
   updateFollowUp,
-} from '../index.js';
+} from '../index';
 
 const anitaActor: ActorContext = {
   organisationId: LAKEVIEW_IDS.org,
