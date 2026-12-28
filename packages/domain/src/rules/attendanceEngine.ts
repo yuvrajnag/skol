@@ -88,6 +88,15 @@ function getEligibleGuardiansForStudent(dataset: SchoolDataset, studentId: strin
   );
 }
 
+function formatAttendanceStatusLabel(status: AttendanceStatus): string {
+  switch (status) {
+    case 'approved_leave':
+      return 'approved leave';
+    default:
+      return status;
+  }
+}
+
 function queueAbsenceNoticesForSubmittedRegister(
   next: SchoolDataset,
   register: Register,
@@ -112,19 +121,34 @@ function queueAbsenceNoticesForSubmittedRegister(
 
     const guardianLinks = getEligibleGuardiansForStudent(next, student.id);
     for (const link of guardianLinks) {
-      // Idempotency per (registerEntryId, guardianPersonId) for original absence notice:
-      // Submitting twice creates at most one absence notice per guardian.
-      const existing = next.notices.find(
+      const priorForGuardian = next.notices.filter(
         (n) =>
           n.registerEntryId === entry.id &&
-          n.guardianPersonId === link.guardianPersonId &&
-          n.type === 'absence' &&
-          n.deliveryStatus !== 'cancelled',
+          n.guardianPersonId === link.guardianPersonId,
       );
-      if (existing) continue;
+
+      // Find the latest non-cancelled/non-suppressed notice for this entry + guardian.
+      // If the latest active notice is already an absence notice (queued or sent), skip
+      // so double-submitting never creates a duplicate notice.
+      // If the latest notice was an absence_correction (or all prior notices were cancelled),
+      // queue a NEW unique absence notice linked to the earlier sent notice.
+      const latestActive = [...priorForGuardian]
+        .reverse()
+        .find((n) => n.deliveryStatus !== 'cancelled' && n.deliveryStatus !== 'suppressed');
+
+      if (latestActive && latestActive.type === 'absence') {
+        continue;
+      }
+
+      const latestSent = [...priorForGuardian]
+        .reverse()
+        .find((n) => n.deliveryStatus === 'sent');
+
+      const seq = priorForGuardian.length + 1;
+      const uniqueNoticeId = `notice_absence_${entry.id}_${link.guardianPersonId}_${seq}`;
 
       const notice = NoticeSchema.parse({
-        id: `notice_absence_${entry.id}_${link.guardianPersonId}`,
+        id: uniqueNoticeId,
         organisationId: register.organisationId,
         branchId: register.branchId,
         studentId: student.id,
@@ -138,7 +162,8 @@ function queueAbsenceNoticesForSubmittedRegister(
         studentDisplayName: student.preferredName ?? student.fullName,
         createdAt: now,
         sendAfter: addMinutes(now, NOTICE_CORRECTION_WINDOW_MINUTES),
-        idempotencyKey: `notice_absence_${entry.id}_${link.guardianPersonId}`,
+        linkedNoticeId: latestSent?.id,
+        idempotencyKey: uniqueNoticeId,
       });
       next.notices.push(notice);
       createdNotices.push(notice);
@@ -621,7 +646,10 @@ export function correctRegisterEntry(
     const student = next.students.find((s) => s.id === entry.studentId);
 
     if (entry.status === 'absent' && input.newStatus !== 'absent') {
-      for (let i = 0; i < next.notices.length; i += 1) {
+      const existingCount = next.notices.length;
+      let hadSentAbsenceNotice = false;
+
+      for (let i = 0; i < existingCount; i += 1) {
         const notice = next.notices[i]!;
         if (notice.registerEntryId !== entry.id || notice.type !== 'absence') continue;
 
@@ -631,11 +659,18 @@ export function correctRegisterEntry(
             ...notice,
             deliveryStatus: 'cancelled',
             cancelledAt: input.now,
-            cancelReason: `Corrected to ${input.newStatus}: ${revision.reason}`,
+            cancelReason: `Corrected to ${formatAttendanceStatusLabel(input.newStatus)}: ${revision.reason}`,
           });
           next.notices[i] = cancelled;
           cancelledNotices.push(cancelled);
         } else if (notice.deliveryStatus === 'sent') {
+          // Skip sent absence notices that already have a linked correction notice.
+          const alreadyCorrected = next.notices.some(
+            (n) => n.type === 'absence_correction' && n.linkedNoticeId === notice.id,
+          );
+          if (alreadyCorrected) continue;
+
+          hadSentAbsenceNotice = true;
           // Correction after sending keeps the original and creates a linked correction notice
           // if the guardian still has an active verified link.
           const stillEligible = next.guardianLinks.some(
@@ -647,8 +682,15 @@ export function correctRegisterEntry(
               l.canReceiveNotices,
           );
           if (stillEligible) {
+            const seq =
+              next.notices.filter(
+                (n) =>
+                  n.registerEntryId === entry.id &&
+                  n.guardianPersonId === notice.guardianPersonId,
+              ).length + 1;
+            const correctionId = `notice_correction_${revision.id}_${notice.guardianPersonId}_${seq}`;
             const correctionNotice = NoticeSchema.parse({
-              id: `notice_correction_${revision.id}_${notice.guardianPersonId}`,
+              id: correctionId,
               organisationId: register.organisationId,
               branchId: register.branchId,
               studentId: entry.studentId,
@@ -659,21 +701,62 @@ export function correctRegisterEntry(
               type: 'absence_correction',
               deliveryStatus: 'sent',
               schoolName,
-              studentDisplayName: student?.preferredName ?? student?.fullName ?? notice.studentDisplayName,
+              studentDisplayName:
+                student?.preferredName ?? student?.fullName ?? notice.studentDisplayName,
               correctedToStatus: input.newStatus,
               createdAt: input.now,
               sendAfter: input.now,
               sentAt: input.now,
               linkedNoticeId: notice.id,
-              idempotencyKey: `notice_correction_${revision.id}_${notice.guardianPersonId}`,
+              idempotencyKey: correctionId,
             });
             next.notices.push(correctionNotice);
             correctionNotices.push(correctionNotice);
           }
         }
       }
+
+      // Resolve or annotate open Office follow-ups when correcting an absent child after notice was sent.
+      if (hadSentAbsenceNotice) {
+        const correctionNote = `Corrected to ${formatAttendanceStatusLabel(input.newStatus)}`;
+        for (let i = 0; i < next.followUps.length; i += 1) {
+          const fu = next.followUps[i]!;
+          if (
+            fu.registerId !== register.id ||
+            fu.studentId !== entry.studentId ||
+            fu.reason === 'incomplete_register' ||
+            fu.status === 'closed'
+          ) {
+            continue;
+          }
+
+          if (fu.status === 'callback_requested' || fu.status === 'error_reported') {
+            // Keep callback/error follow-ups open so Office still calls, and show the correction note.
+            const mergedOutcome = fu.callOutcome
+              ? fu.callOutcome.includes(correctionNote)
+                ? fu.callOutcome
+                : `${fu.callOutcome}; ${correctionNote}`
+              : correctionNote;
+            next.followUps[i] = FollowUpSchema.parse({
+              ...fu,
+              callOutcome: mergedOutcome,
+              updatedAt: input.now,
+            });
+          } else {
+            // Auto-resolve awaiting_response / acknowledged / assigned follow-ups.
+            next.followUps[i] = FollowUpSchema.parse({
+              ...fu,
+              status: 'closed',
+              callOutcome: correctionNote,
+              updatedAt: input.now,
+              closedAt: input.now,
+              closedByPersonId: actor.personId,
+            });
+          }
+        }
+      }
     } else if (entry.status !== 'absent' && input.newStatus === 'absent') {
-      // Newly marked absent on a submitted register queues an absence notice.
+      // Newly marked absent (or re-marked absent) on a submitted register queues a unique linked absence notice.
       queueAbsenceNoticesForSubmittedRegister(next, updatedRegister, input.now);
     }
 
@@ -777,27 +860,54 @@ export function dispatchDueNotices(
     next.notices[i] = sent;
     sentNotices.push(sent);
 
-    // Ensure an Office follow-up task exists for every sent absence notice (idempotent).
-    const existingFollowUp = next.followUps.find(
-      (f) => f.noticeId === sent.id || (f.registerId === sent.registerId && f.studentId === sent.studentId),
-    );
-    if (!existingFollowUp) {
-      next.followUps.push(
-        FollowUpSchema.parse({
-          id: `followup_${sent.registerEntryId}`,
-          organisationId: sent.organisationId,
-          branchId: sent.branchId,
-          sectionId: entry.sectionId,
-          studentId: sent.studentId,
-          registerId: sent.registerId,
-          noticeId: sent.id,
-          date: sent.date,
-          reason: 'absence_unanswered',
-          status: 'awaiting_response',
-          createdAt: now,
-          updatedAt: now,
-        }),
+    // Ensure an open Office follow-up exists for every sent absence notice.
+    // Reopen a previously closed follow-up if the child was marked absent again.
+    const exactMatchIdx = next.followUps.findIndex((f) => f.noticeId === sent.id);
+    if (exactMatchIdx === -1) {
+      const studentFollowUpIdx = next.followUps.findIndex(
+        (f) =>
+          f.registerId === sent.registerId &&
+          f.studentId === sent.studentId &&
+          f.reason !== 'incomplete_register',
       );
+      if (studentFollowUpIdx >= 0) {
+        const existingFu = next.followUps[studentFollowUpIdx]!;
+        if (existingFu.status === 'closed') {
+          next.followUps[studentFollowUpIdx] = FollowUpSchema.parse({
+            ...existingFu,
+            noticeId: sent.id,
+            reason: 'absence_unanswered',
+            status: 'awaiting_response',
+            callOutcome: undefined,
+            closedAt: undefined,
+            closedByPersonId: undefined,
+            updatedAt: now,
+          });
+        } else {
+          next.followUps[studentFollowUpIdx] = FollowUpSchema.parse({
+            ...existingFu,
+            noticeId: sent.id,
+            updatedAt: now,
+          });
+        }
+      } else {
+        next.followUps.push(
+          FollowUpSchema.parse({
+            id: `followup_${sent.registerEntryId}`,
+            organisationId: sent.organisationId,
+            branchId: sent.branchId,
+            sectionId: entry.sectionId,
+            studentId: sent.studentId,
+            registerId: sent.registerId,
+            noticeId: sent.id,
+            date: sent.date,
+            reason: 'absence_unanswered',
+            status: 'awaiting_response',
+            createdAt: now,
+            updatedAt: now,
+          }),
+        );
+      }
     }
   }
 

@@ -84,6 +84,8 @@ export const LAKEVIEW_IDS = {
   personTeacherKondapur7A: 'person_teacher_kondapur_7a',
   personTeacherKondapur6A: 'person_teacher_kondapur_6a',
   personGuardianNitya: 'person_guardian_nitya',
+  personStudentJai: 'person_student_jai',
+  personStudentDiya: 'person_student_diya',
   studentDiya: 'student_diya',
   studentJai: 'student_jai',
   studentNitya: 'student_nitya',
@@ -291,6 +293,20 @@ export function createLakeviewSeedData(demoDate: SchoolDate = DEFAULT_DEMO_DATE)
       contactLabel: 'Demo only',
       active: true,
     }),
+    PersonSchema.parse({
+      id: LAKEVIEW_IDS.personStudentJai,
+      organisationId: orgId,
+      fullName: 'Jai Das',
+      preferredLanguage: 'en',
+      active: true,
+    }),
+    PersonSchema.parse({
+      id: LAKEVIEW_IDS.personStudentDiya,
+      organisationId: orgId,
+      fullName: 'Diya Rao',
+      preferredLanguage: 'te',
+      active: true,
+    }),
   ];
 
   const grantedAt = '2027-06-01T04:00:00.000Z';
@@ -388,6 +404,24 @@ export function createLakeviewSeedData(demoDate: SchoolDate = DEFAULT_DEMO_DATE)
       organisationId: orgId,
       personId: LAKEVIEW_IDS.personGuardianNitya,
       role: 'guardian',
+      context: 'family',
+      active: true,
+      grantedAt,
+    }),
+    RoleGrantSchema.parse({
+      id: 'grant_jai_student',
+      organisationId: orgId,
+      personId: LAKEVIEW_IDS.personStudentJai,
+      role: 'student',
+      context: 'family',
+      active: true,
+      grantedAt,
+    }),
+    RoleGrantSchema.parse({
+      id: 'grant_diya_student',
+      organisationId: orgId,
+      personId: LAKEVIEW_IDS.personStudentDiya,
+      role: 'student',
       context: 'family',
       active: true,
       grantedAt,
@@ -688,6 +722,12 @@ export function createLakeviewSeedData(demoDate: SchoolDate = DEFAULT_DEMO_DATE)
       organisationId: orgId,
       admissionId: r.admissionId,
       fullName: r.fullName,
+      personId:
+        r.id === LAKEVIEW_IDS.studentJai
+          ? LAKEVIEW_IDS.personStudentJai
+          : r.id === LAKEVIEW_IDS.studentDiya
+            ? LAKEVIEW_IDS.personStudentDiya
+            : undefined,
       active: true,
     }),
   );

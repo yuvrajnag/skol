@@ -1,22 +1,33 @@
-# Daybook — Engineering & Product Decisions
+# SchoolChapter — Engineering & Product Decisions
 
-This log records Milestone 1 decisions, reconciliations between the build prompt and `BRIEF.md`, and small implementation choices.
+This log records Milestone 1 decisions, reconciliations between the build prompt and `BRIEF.md`, and architectural updates.
 
-## 2026-12-28 — Milestone 1 Baseline
+## 2026-12-28 — Change of Direction: SchoolChapter & SchoolChapter Staff
 
-1. **Source of truth reconciliation (`build prompt` vs `BRIEF.md`):**
-   - **Technology & build order:** Build prompt wins. Expo (React Native) + TypeScript strict mode + Expo Router monorepo (`packages/domain`, `apps/mobile`), starting with Milestone 1 on-device connected attendance before Milestone 2 backend.
-   - **Product behaviour:** `BRIEF.md` wins where more specific:
-     - Guardians can **Acknowledge**, **Request a callback**, or **Report an error** on an absence notice (none of which alters attendance directly).
-     - Before dispatching a queued absence notice after the 5-minute correction window, the domain rule rechecks both the student's current attendance status and whether the guardian's `GuardianLink` is still active.
-     - Register carries an integer `version` field to support optimistic concurrency and prevent silently overwriting a newer confirmed register during offline sync.
-     - Notice text uses the Lakeview School wording drafts from `BRIEF.md` §9 (with Telugu translations marked for native-speaker review).
-2. **Package manager & monorepo layout:** Using npm workspaces (`packages/*`, `apps/*`) with Node 22 and Expo's automatic SDK 52+ monorepo Metro resolution.
-3. **Expo Router paths:** Real route folders (`app/teacher/`, `app/guardian/`, `app/office/`, `app/leadership/`) instead of Expo Router `(groups)` so workspace index screens have distinct paths and never collide at `/`.
-4. **Dual-role demo persona:** **R. Das** is both Madhapur Office coordinator and verified guardian of **Jai Das** (Madhapur 7B, admission ID `00072`), matching `BRIEF.md` §3 and enabling live staff↔family context switching in Milestone 1.
-5. **Incomplete registers:** Submitting a partial register saves with `status: 'incomplete'`, displays its marked and unmarked counts, and is visible to Office and leadership as incomplete, but queues **no** guardian absence notices until the full register is submitted (`status: 'submitted'`).
-6. **Follow-up visibility on acknowledgement:** When a guardian acknowledges an absence notice, the Office follow-up task updates to `acknowledged` and remains visible until Office explicitly closes it.
-7. **Sign-out & context switching:** Signing out or switching between staff and family contexts clears all in-memory private screen state, while preserving the local demo store on-device (resettable explicitly via the `__DEV__`-only "Reset demo data" action).
-8. **Privacy enforcement in schemas:** `StudentSchema` uses Zod `.strict()` and excludes Aadhaar, religion, caste, biometrics, location, and medical fields.
-9. **Running on Android in Milestone 1:** Expo Go for Milestone 1 verification on a real Android device; standalone Android App Bundle (AAB) targeting Google Play's required Android API level (API 36) is planned for Milestone 5.
-10. **40-student & Telugu layout verification:** Automated tests cover functional flows and key parity; a manual phone checklist covers the 60-second 40-student completion target and Telugu large-font visual inspection on real hardware.
+1. **Final app names & two-app split:**
+   - **SchoolChapter** (`apps/family`, placeholder Android package `app.schoolchapter.family`) — for students and parents/guardians.
+   - **SchoolChapter Staff** (`apps/staff`, placeholder Android package `app.schoolchapter.staff`) — for teachers, office staff, principals, and school owners.
+   - Replaces the single `apps/mobile` app and removes all `Daybook` / `SkolX` / `Skoly` references. Workspace packages use the `@schoolchapter/*` scope (`@schoolchapter/domain`, `@schoolchapter/ui`, `@schoolchapter/api`, `@schoolchapter/family`, `@schoolchapter/staff`). Final Android package IDs will be confirmed before any Play Store upload.
+   - A staff member who is also a parent (e.g. R. Das) installs both apps; the in-app staff/family context switch is removed.
+   - Both apps place Expo Router routes under `src/app/` (matching `AGENTS.md`, copied into both apps) and never show school figures before sign-in.
+2. **Shared local API server in Milestone 1 (`apps/api`):**
+   - Two separate apps on a phone cannot share on-device `AsyncStorage`, so Milestone 1 adds a small TypeScript HTTP server (`apps/api`) running `@schoolchapter/domain` rules and saving to a git-ignored JSON file (`apps/api/.data/store.json`).
+   - Enforces domain permission checks and runs the 5-minute queued-notice timer on the server.
+   - Teacher register drafts remain local on the phone; when the server is unreachable, the app shows **"Not sent yet"**.
+   - Strictly for development with fictional data — real PostgreSQL/Prisma and authentication arrive in Milestone 2.
+3. **Design system (`packages/ui` — white & orange):**
+   - Calm, spacious, white-and-orange aesthetic: `#FFFFFF` background, `#1C1917` ink, `#57534E` muted text, `#EFEBE8` dividers, `#FF6A00` brand accent/icons (never white text on `#FF6A00`), `#C2410C` primary action buttons with white text, `#FFF3EA` soft orange highlight.
+   - Status tokens (always paired with word + icon): Present (`#15703A` / `#E7F5EC`), Late (`#7A5B00` / `#FFF6D1`), Absent (`#B3261E` / `#FBEAE8`), Leave (`#2E5AA8` / `#E8F0FC`).
+   - Golden-ratio spacing scale: `8, 13, 21, 34, 55` (plus `4` for tiny gaps); screen sides `21`, between groups `34`, inside a group `13`.
+   - Typography: **Plus Jakarta Sans** (English) + **Noto Sans Telugu** (Telugu); sizes `14` (small labels only), `16` (body), `21` (heading), `26` (title), `42` (one big number).
+   - Shape & ergonomics: corners `13`, bottom sheets `21`, main bottom button `55` high full width, every touch target ≥ `48`.
+4. **Domain rules & Milestone 1 bug fixes (Step 1):**
+   - **Re-marked absence:** Correcting `absent` → `late` (correction notice sent) → `absent` again creates a new `absence` notice linked to the earlier notice chain and reopens/creates the office follow-up.
+   - **Stale call list:** Correcting an absent child to `present`, `late`, or `approved_leave` after a notice was sent auto-resolves the office follow-up with `"Corrected to <status>"` — *unless* the guardian requested a callback (`callback_requested`) or reported an error (`error_reported`), in which case the follow-up remains open with the correction note attached.
+   - **Unique notice IDs:** Every notice receives a unique ID (never reusing a cancelled notice's ID when re-marked absent).
+   - **Student role:** Added read-only `student` role (`context: 'family'`) linked via `Student.personId` (seeded for Jai Das `00072` and Diya Rao `00071`). Students can view only their own attendance status, never see guardian notices, and cannot acknowledge.
+5. **Preserved product & privacy rules:**
+   - `BRIEF.md` (kept outside the public repo and never committed) continues to govern product behaviour.
+   - Privacy: minimal student records (`.strict()` schema forbidding Aadhaar, religion, caste, biometrics, location, medical fields), no tracking SDKs, no secrets or real data in git.
+   - Incomplete registers show marked/unmarked counts and remain visible to Office, while queuing no guardian notices until fully submitted.
+   - Attendance rate = `(present + late) ÷ (present + late + absent)`, dash (`—`) when zero marked, group rate computed from raw totals.

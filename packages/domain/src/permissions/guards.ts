@@ -97,6 +97,26 @@ export function getLinkedStudentIdsForGuardian(
     .map((link) => link.studentId);
 }
 
+/** Returns the student's own studentId when signed in with the read-only student role. */
+export function getOwnStudentIdForStudentActor(
+  dataset: SchoolDataset,
+  actor: ActorContext,
+): string | null {
+  if (actor.activeContext !== 'family' || actor.activeRole !== 'student') {
+    return null;
+  }
+  if (!hasActiveGrant(dataset, actor)) {
+    return null;
+  }
+  const own = dataset.students.find(
+    (s) =>
+      s.active &&
+      s.organisationId === actor.organisationId &&
+      s.personId === actor.personId,
+  );
+  return own?.id ?? null;
+}
+
 export function canViewOrganisationOverview(dataset: SchoolDataset, actor: ActorContext): boolean {
   if (!hasActiveGrant(dataset, actor)) return false;
   return actor.activeContext === 'staff' && actor.activeRole === 'owner';
@@ -176,6 +196,9 @@ export function canViewStudent(
   if (actor.activeContext === 'family' && actor.activeRole === 'guardian') {
     return getLinkedStudentIdsForGuardian(dataset, actor).includes(studentId);
   }
+  if (actor.activeContext === 'family' && actor.activeRole === 'student') {
+    return getOwnStudentIdForStudentActor(dataset, actor) === studentId;
+  }
 
   if (actor.activeContext !== 'staff') return false;
   if (actor.activeRole === 'owner') return true;
@@ -226,6 +249,21 @@ export function canAcknowledgeNotice(
   if (notice.guardianPersonId !== actor.personId) return false;
   if (notice.deliveryStatus !== 'sent') return false;
   return getLinkedStudentIdsForGuardian(dataset, actor).includes(notice.studentId);
+}
+
+/**
+ * Students NEVER see guardian notices.
+ * Guardians see notices only for their linked children; staff see them only for students they may view.
+ */
+export function canViewGuardianNotices(
+  dataset: SchoolDataset,
+  actor: ActorContext,
+  studentId: string,
+  date?: SchoolDate,
+): boolean {
+  if (!hasActiveGrant(dataset, actor)) return false;
+  if (actor.activeRole === 'student') return false;
+  return canViewStudent(dataset, actor, studentId, date);
 }
 
 export function assertCanViewOrganisationOverview(
@@ -297,5 +335,16 @@ export function assertCanAcknowledgeNotice(
 ): void {
   if (!canAcknowledgeNotice(dataset, actor, notice)) {
     throw new AccessDeniedError('You cannot respond to this notice.');
+  }
+}
+
+export function assertCanViewGuardianNotices(
+  dataset: SchoolDataset,
+  actor: ActorContext,
+  studentId: string,
+  date?: SchoolDate,
+): void {
+  if (!canViewGuardianNotices(dataset, actor, studentId, date)) {
+    throw new AccessDeniedError('You do not have access to guardian notices for this student.');
   }
 }

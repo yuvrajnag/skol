@@ -57,6 +57,16 @@ export interface GuardianChildDayView {
   acknowledgements: Acknowledgement[];
 }
 
+/** Read-only student home view — intentionally excludes guardian notices and acknowledgements. */
+export interface StudentOwnDayView {
+  student: Student;
+  branchName: string;
+  sectionName: string;
+  gradeName: string;
+  rollNumber: string;
+  attendance: StudentDayAttendance;
+}
+
 export interface StudentDetailView {
   student: Student;
   branchName: string;
@@ -89,8 +99,9 @@ export interface DaybookRepository {
     input: CorrectRegisterEntryInput,
   ): Promise<CorrectRegisterEntryResult>;
 
-  // Guardian
+  // Guardian & Student
   getGuardianChildrenDay(actor: ActorContext, date: SchoolDate): Promise<GuardianChildDayView[]>;
+  getStudentOwnDay(actor: ActorContext, date: SchoolDate): Promise<StudentOwnDayView>;
   respondToNotice(
     actor: ActorContext,
     input: RespondToNoticeInput,

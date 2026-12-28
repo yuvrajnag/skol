@@ -64,6 +64,8 @@ export const StudentSchema = z
     admissionId: z.string().min(1),
     fullName: z.string().min(1),
     preferredName: z.string().min(1).optional(),
+    /** Optional link to the student's own login Person (when student sign-in is active). */
+    personId: z.string().min(1).optional(),
     active: z.boolean(),
   })
   .strict();

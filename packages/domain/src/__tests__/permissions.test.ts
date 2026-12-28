@@ -11,10 +11,12 @@ import {
   canEditRegister,
   canManageFollowUp,
   canViewBranch,
+  canViewGuardianNotices,
   canViewOrganisationOverview,
   canViewSection,
   canViewStudent,
   createLakeviewSeedData,
+  getOwnStudentIdForStudentActor,
 } from '../index';
 
 const anitaTeacher: ActorContext = {
@@ -155,5 +157,33 @@ describe('domain permission boundaries', () => {
     expect(canAcknowledgeNotice(data, pSreeActor, nityaNotice)).toBe(true);
     expect(canAcknowledgeNotice(data, sRaoGuardian, nityaNotice)).toBe(false);
     expect(canAcknowledgeNotice(data, rDasOffice, nityaNotice)).toBe(false);
+  });
+
+  it('restricts the student role to own record only (read-only) with no access to guardian notices', () => {
+    const data = createLakeviewSeedData();
+    const jaiStudentActor: ActorContext = {
+      organisationId: LAKEVIEW_IDS.org,
+      personId: LAKEVIEW_IDS.personStudentJai,
+      activeContext: 'family',
+      activeRole: 'student',
+    };
+    const nityaNotice = data.notices[0]!;
+
+    expect(getOwnStudentIdForStudentActor(data, jaiStudentActor)).toBe(LAKEVIEW_IDS.studentJai);
+    expect(canViewStudent(data, jaiStudentActor, LAKEVIEW_IDS.studentJai)).toBe(true);
+    expect(canViewStudent(data, jaiStudentActor, LAKEVIEW_IDS.studentDiya)).toBe(false);
+    expect(canViewSection(data, jaiStudentActor, LAKEVIEW_IDS.secMadhapur7B)).toBe(false);
+    expect(canEditRegister(data, jaiStudentActor, LAKEVIEW_IDS.secMadhapur7B)).toBe(false);
+    expect(canManageFollowUp(data, jaiStudentActor, LAKEVIEW_IDS.branchMadhapur)).toBe(false);
+    expect(canViewBranch(data, jaiStudentActor, LAKEVIEW_IDS.branchMadhapur)).toBe(false);
+    expect(canViewOrganisationOverview(data, jaiStudentActor)).toBe(false);
+
+    // Students NEVER see guardian notices and CANNOT acknowledge them.
+    expect(canViewGuardianNotices(data, jaiStudentActor, LAKEVIEW_IDS.studentJai)).toBe(false);
+    expect(canAcknowledgeNotice(data, jaiStudentActor, nityaNotice)).toBe(false);
+
+    // Guardians CAN see guardian notices for their linked children only.
+    expect(canViewGuardianNotices(data, sRaoGuardian, LAKEVIEW_IDS.studentDiya)).toBe(true);
+    expect(canViewGuardianNotices(data, sRaoGuardian, LAKEVIEW_IDS.studentJai)).toBe(false);
   });
 });

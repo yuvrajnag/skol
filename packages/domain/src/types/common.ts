@@ -17,7 +17,14 @@ export type IdempotencyKey = z.infer<typeof IdempotencyKeySchema>;
 export const LanguageCodeSchema = z.enum(['en', 'te']);
 export type LanguageCode = z.infer<typeof LanguageCodeSchema>;
 
-export const RoleSchema = z.enum(['teacher', 'office', 'principal', 'owner', 'guardian']);
+export const RoleSchema = z.enum([
+  'teacher',
+  'office',
+  'principal',
+  'owner',
+  'guardian',
+  'student',
+]);
 export type Role = z.infer<typeof RoleSchema>;
 
 export const WorkspaceContextSchema = z.enum(['staff', 'family']);
