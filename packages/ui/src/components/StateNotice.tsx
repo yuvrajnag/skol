@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useI18n } from '../i18n';
 import { COLORS, FONT_SIZES, LAYOUT, SPACING } from '../tokens';
 import { SecondaryButton } from './Buttons';
+import { EmptyIllustration, EmptyIllustrationKind } from './EmptyIllustration';
 
 export function LoadingState({ label }: { label?: string }) {
   const { font, t } = useI18n();
@@ -17,12 +18,18 @@ export function LoadingState({ label }: { label?: string }) {
   );
 }
 
-export function EmptyState({ message }: { message: string }) {
+export function EmptyState({
+  message,
+  kind = 'book',
+}: {
+  message: string;
+  kind?: EmptyIllustrationKind;
+}) {
   const { font } = useI18n();
   return (
-    <View style={styles.card}>
-      <Ionicons name="checkmark-circle-outline" size={26} color={COLORS.muted} />
-      <Text style={[styles.bodyText, { fontFamily: font('regular') }]}>{message}</Text>
+    <View style={styles.emptyWrap}>
+      <EmptyIllustration kind={kind} />
+      <Text style={[styles.emptyText, { fontFamily: font('regular') }]}>{message}</Text>
     </View>
   );
 }
@@ -102,12 +109,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING.sm,
   },
+  emptyWrap: {
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.sm,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  emptyText: {
+    fontSize: FONT_SIZES.body,
+    lineHeight: 24,
+    color: COLORS.muted,
+    textAlign: 'center',
+  },
   card: {
     padding: LAYOUT.screenPadding,
     borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.white,
+    backgroundColor: COLORS.orangeSoft,
     gap: LAYOUT.insideGap,
   },
   heading: {

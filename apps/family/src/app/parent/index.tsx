@@ -9,10 +9,13 @@ import {
 } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
+  ActionCard,
+  BookmarkHeader,
   BottomSheet,
   BottomTabBar,
   COLORS,
   DatePickerField,
+  DividerRow,
   EmptyState,
   ErrorState,
   FONT_SIZES,
@@ -30,7 +33,6 @@ import {
   SecondaryButton,
   SectionHeader,
   SentTick,
-  StatTile,
   StatusPill,
   SurfaceCard,
   TabItem,
@@ -40,14 +42,15 @@ import {
   formatMarkOutcomeLabel,
   formatNoticeTypeLabel,
   formatPaymentModeLabel,
-  getStatusColors,
+  triggerLightHaptic,
+  triggerSuccessHaptic,
   useApp,
   useAutoRefresh,
   useI18n,
 } from '@schoolchapter/ui';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 function firstNameOf(fullName: string): string {
   return fullName.split(' ')[0] ?? fullName;
@@ -152,6 +155,7 @@ export default function ParentHomeScreen() {
         action,
         idempotencyKey: makeKey(`resp_${actionableAbsenceNotice.id}_${action}`),
       });
+      triggerSuccessHaptic();
       if (action === 'acknowledged') setFeedback(t.family.responseSavedAck);
       else if (action === 'callback_requested') setFeedback(t.family.responseSavedCall);
       else setFeedback(t.family.responseSavedWrong);
@@ -176,6 +180,7 @@ export default function ParentHomeScreen() {
         feeLedgerItemId: paidSheetFeeId,
         reference: paidRef.trim(),
       });
+      triggerSuccessHaptic();
       setPaidSheetFeeId(null);
       setPaidRef('');
       setFeedback(t.family.paymentRefSentFeedback);
@@ -202,6 +207,7 @@ export default function ParentHomeScreen() {
         toDate,
         reason: leaveReason.trim(),
       });
+      triggerSuccessHaptic();
       setLeaveSheetOpen(false);
       setLeaveReason('');
       setFeedback(t.family.leaveRequestSentFeedback);
@@ -272,10 +278,60 @@ export default function ParentHomeScreen() {
       )} · ${formatSchoolDate(demoDate, language)}`
     : formatSchoolDate(demoDate, language);
 
+  const nonBreakClasses = (hub?.timetable ?? []).filter((p) => !p.isBreak);
+
+  const heroHeader =
+    tab === 'today' ? (
+      <BookmarkHeader
+        eyebrow={activeChild ? activeChild.student.fullName : ''}
+        subtitle={headerSubtitle}
+        heroText={activeChild ? renderStatusHeadline(activeChild) : undefined}
+        onOpenProfile={() => setProfileOpen(true)}
+      >
+        {activeChild ? (
+          <View style={styles.heroMetaRow}>
+            <StatusPill status={activeChild.attendance.status} />
+          </View>
+        ) : null}
+        {children.length > 1 ? (
+          <View style={styles.childSwitchRow}>
+            {children.map((child, idx) => {
+              const selected = idx === selectedIndex;
+              return (
+                <Pressable
+                  key={child.student.id}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    triggerLightHaptic();
+                    setSelectedIndex(idx);
+                    setFeedback(null);
+                  }}
+                  style={[styles.childPill, selected && styles.childPillActive]}
+                >
+                  <Text
+                    style={[
+                      styles.childPillText,
+                      {
+                        fontFamily: font(selected ? 'bold' : 'medium'),
+                        color: selected ? COLORS.orangeAction : COLORS.white,
+                      },
+                    ]}
+                  >
+                    {child.student.fullName}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+      </BookmarkHeader>
+    ) : undefined;
+
   return (
     <Screen
       title={activeChild ? activeChild.student.fullName : ''}
       subtitle={headerSubtitle}
+      heroHeader={heroHeader}
       onOpenProfile={() => setProfileOpen(true)}
       refreshing={loading}
       onRefresh={() => void loadDay()}
@@ -296,43 +352,14 @@ export default function ParentHomeScreen() {
         <ErrorState message={error} onRetry={() => void loadDay()} />
       ) : null}
       {!loading && !error && children.length === 0 ? (
-        <EmptyState message={t.family.noLinkedChildren} />
+        <EmptyState message={t.family.noLinkedChildren} kind="book" />
       ) : null}
 
-      {children.length > 1 ? (
-        <View style={styles.rowGap}>
-          {children.map((child, idx) => (
-            <View key={child.student.id} style={styles.flex}>
-              <SecondaryButton
-                label={child.student.fullName}
-                selected={idx === selectedIndex}
-                onPress={() => {
-                  setSelectedIndex(idx);
-                  setFeedback(null);
-                }}
-              />
-            </View>
-          ))}
-        </View>
-      ) : null}
-
-      {/* TAB 1: TODAY */}
+      {/* TAB 1: TODAY — Bookmark hero above, raised action card if absent, Today's classes ribbon with Now marker, Needs action, More */}
       {activeChild && tab === 'today' ? (
         <>
-          <View
-            style={[
-              styles.statusCard,
-              { backgroundColor: getStatusColors(activeChild.attendance.status).bg },
-            ]}
-          >
-            <StatusPill status={activeChild.attendance.status} size="large" />
-            <Text style={[styles.statusHeadline, { fontFamily: font('bold') }]}>
-              {renderStatusHeadline(activeChild)}
-            </Text>
-          </View>
-
           {actionableAbsenceNotice ? (
-            <View style={styles.group}>
+            <ActionCard>
               {feedback || existingAckForLatest ? (
                 <View style={styles.confirmationBox}>
                   <SentTick />
@@ -364,113 +391,108 @@ export default function ParentHomeScreen() {
                 label={t.family.thisIsWrong}
                 onPress={() => void handleRespond('error_reported')}
               />
-            </View>
+            </ActionCard>
           ) : null}
 
-          {hub ? (
-            <>
-              <View style={styles.statGrid}>
-                <Pressable style={styles.flex} onPress={() => setTab('diary')}>
-                  <StatTile
-                    label={t.family.homeworkDueLabel}
-                    value={String(homeworkCount)}
-                    hint={interpolate(t.family.itemsForBag, { count: hub.packMyBag.length })}
-                    tone="accent"
-                  />
-                </Pressable>
-                <Pressable style={styles.flex} onPress={() => setTab('fees')}>
-                  <StatTile
-                    label={t.family.feeBalanceLabel}
-                    value={formatINR(totalDue)}
-                    hint={
-                      nextDueItem
-                        ? interpolate(t.common.dueWithDate, {
-                            date: formatShortSchoolDate(nextDueItem.dueDate, language),
-                          })
-                        : t.common.allSettled
-                    }
-                    tone={totalDue > 0 ? 'warn' : 'good'}
-                  />
-                </Pressable>
-              </View>
-
-              <View style={styles.rowGap}>
-                <View style={styles.flex}>
-                  <SecondaryButton
-                    label={t.family.calendarEventsBtn}
-                    icon="calendar-outline"
-                    onPress={() =>
-                      router.push(
-                        `/hub?studentId=${activeChild.student.id}&initialTab=calendar`,
-                      )
-                    }
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <SecondaryButton
-                    label={t.family.syllabusNotesBtn}
-                    icon="library-outline"
-                    onPress={() =>
-                      router.push(
-                        `/hub?studentId=${activeChild.student.id}&initialTab=syllabus`,
-                      )
-                    }
-                  />
-                </View>
-              </View>
-
-              <SecondaryButton
-                label={t.family.remarksAlbumsBtn}
-                icon="images-outline"
-                onPress={() =>
-                  router.push(`/hub?studentId=${activeChild.student.id}&initialTab=albums`)
-                }
-              />
-            </>
-          ) : null}
-
-          {hub && hub.timetable.length > 0 ? (
+          {/* Today's classes as a horizontal ribbon with a "Now" marker */}
+          {nonBreakClasses.length > 0 ? (
             <View style={styles.group}>
               <SectionHeader title={t.family.todayClassesHeading} icon="time-outline" />
-              <SurfaceCard>
-                {hub.timetable
-                  .filter((p) => !p.isBreak)
-                  .slice(0, 4)
-                  .map((period, i, arr) => (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.ribbonContent}
+              >
+                {nonBreakClasses.map((period, idx) => {
+                  const isNow = idx === 1 || (nonBreakClasses.length === 1 && idx === 0);
+                  return (
                     <View
                       key={period.id}
-                      style={[styles.ttRow, i < arr.length - 1 && styles.rowBorder]}
+                      style={[styles.ribbonItem, isNow && styles.ribbonItemNow]}
                     >
-                      <Text style={[styles.ttTime, { fontFamily: font('semibold') }]}>
-                        {period.startTime}
-                      </Text>
-                      <View style={styles.flex}>
-                        <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                          {period.subject}
+                      <View style={styles.ribbonTop}>
+                        <Text
+                          style={[
+                            styles.ribbonTime,
+                            {
+                              fontFamily: font('semibold'),
+                              color: isNow ? COLORS.orangeAction : COLORS.muted,
+                            },
+                          ]}
+                        >
+                          {period.startTime}
                         </Text>
-                        <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                          {period.substituteName
-                            ? interpolate(t.family.teacherWithSub, {
-                                name: period.substituteName,
-                              })
-                            : period.teacherName}
-                          {period.room ? ` · ${period.room}` : ''}
-                        </Text>
+                        {isNow ? (
+                          <View style={styles.nowPill}>
+                            <View style={styles.nowDot} />
+                            <Text style={[styles.nowText, { fontFamily: font('bold') }]}>
+                              {t.common.now}
+                            </Text>
+                          </View>
+                        ) : null}
                       </View>
+                      <Text style={[styles.ribbonSubject, { fontFamily: font('bold') }]}>
+                        {period.subject}
+                      </Text>
+                      <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]} numberOfLines={1}>
+                        {period.substituteName
+                          ? interpolate(t.family.teacherWithSub, {
+                              name: period.substituteName,
+                            })
+                          : period.teacherName}
+                      </Text>
                     </View>
-                  ))}
-              </SurfaceCard>
+                  );
+                })}
+              </ScrollView>
             </View>
           ) : null}
 
-          <View style={styles.group}>
-            <SectionHeader title={t.family.messagesHeading} icon="chatbubble-ellipses-outline" />
-            {activeChild.notices.length === 0 ? (
-              <Text style={[styles.mutedBody, { fontFamily: font('regular') }]}>
-                {t.family.noMessages}
-              </Text>
-            ) : (
-              activeChild.notices.map((notice) => {
+          {/* What needs action (fee, homework, notices) */}
+          {hub ? (
+            <View style={styles.group}>
+              <SectionHeader title={t.common.needsActionHeading} icon="flash-outline" />
+              <View>
+                <DividerRow
+                  icon="wallet-outline"
+                  title={t.family.feeBalanceLabel}
+                  subtitle={
+                    nextDueItem
+                      ? interpolate(t.common.dueWithDate, {
+                          date: formatShortSchoolDate(nextDueItem.dueDate, language),
+                        })
+                      : t.common.allSettled
+                  }
+                  rightText={formatINR(totalDue)}
+                  onPress={() => setTab('fees')}
+                />
+                <DividerRow
+                  icon="book-outline"
+                  title={t.family.homeworkDueLabel}
+                  subtitle={interpolate(t.family.itemsForBag, { count: hub.packMyBag.length })}
+                  rightText={interpolate(t.family.homeworkCountHint, { count: homeworkCount })}
+                  onPress={() => setTab('diary')}
+                  isLast={activeChild.notices.length === 0}
+                />
+                {activeChild.notices.length > 0 ? (
+                  <DividerRow
+                    icon="mail-unread-outline"
+                    title={t.family.messagesHeading}
+                    subtitle={formatNoticeTypeLabel(activeChild.notices[activeChild.notices.length - 1]!.type, t)}
+                    rightText={String(activeChild.notices.length)}
+                    onPress={() => setTab('inbox')}
+                    isLast
+                  />
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+
+          {/* School messages (visible inline when present) */}
+          {activeChild.notices.length > 0 ? (
+            <View style={styles.group}>
+              <SectionHeader title={t.family.messagesHeading} icon="chatbubble-ellipses-outline" />
+              {activeChild.notices.map((notice) => {
                 const isCorrection = notice.type === 'absence_correction';
                 const body = isCorrection
                   ? interpolate(t.family.correctionNoticeText, {
@@ -485,7 +507,7 @@ export default function ParentHomeScreen() {
                     });
 
                 return (
-                  <SurfaceCard key={notice.id}>
+                  <SurfaceCard key={notice.id} tone="soft">
                     <TagChip
                       label={formatNoticeTypeLabel(notice.type, t)}
                       icon={isCorrection ? 'checkmark-circle' : 'alert-circle'}
@@ -494,9 +516,40 @@ export default function ParentHomeScreen() {
                     <Text style={[styles.body, { fontFamily: font('regular') }]}>{body}</Text>
                   </SurfaceCard>
                 );
-              })
-            )}
-          </View>
+              })}
+            </View>
+          ) : null}
+
+          {/* Everything else under one "More" list */}
+          {hub ? (
+            <View style={styles.group}>
+              <SectionHeader title={t.common.moreHeading} />
+              <View>
+                <DividerRow
+                  icon="calendar-outline"
+                  title={t.family.calendarEventsBtn}
+                  onPress={() =>
+                    router.push(`/hub?studentId=${activeChild.student.id}&initialTab=calendar`)
+                  }
+                />
+                <DividerRow
+                  icon="library-outline"
+                  title={t.family.syllabusNotesBtn}
+                  onPress={() =>
+                    router.push(`/hub?studentId=${activeChild.student.id}&initialTab=syllabus`)
+                  }
+                />
+                <DividerRow
+                  icon="images-outline"
+                  title={t.family.remarksAlbumsBtn}
+                  onPress={() =>
+                    router.push(`/hub?studentId=${activeChild.student.id}&initialTab=albums`)
+                  }
+                  isLast
+                />
+              </View>
+            </View>
+          ) : null}
         </>
       ) : null}
 
@@ -941,5 +994,77 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING.sm,
     paddingVertical: SPACING.xs,
+  },
+  heroMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  childSwitchRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+    paddingTop: SPACING.tiny,
+  },
+  childPill: {
+    minHeight: 38,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: LAYOUT.cardRadius,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  childPillActive: {
+    backgroundColor: COLORS.white,
+  },
+  childPillText: {
+    fontSize: FONT_SIZES.label,
+  },
+  ribbonContent: {
+    gap: SPACING.sm,
+    paddingVertical: SPACING.tiny,
+  },
+  ribbonItem: {
+    width: 152,
+    padding: SPACING.sm,
+    borderRadius: LAYOUT.cardRadius,
+    backgroundColor: COLORS.status.unmarked.bg,
+    gap: SPACING.tiny,
+  },
+  ribbonItemNow: {
+    backgroundColor: COLORS.orangeSoft,
+    borderWidth: 1.5,
+    borderColor: COLORS.orange,
+  },
+  ribbonTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.xs,
+  },
+  ribbonTime: {
+    fontSize: FONT_SIZES.label,
+  },
+  nowPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: COLORS.white,
+  },
+  nowDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.orange,
+  },
+  nowText: {
+    fontSize: 12,
+    color: COLORS.orangeAction,
+  },
+  ribbonSubject: {
+    fontSize: FONT_SIZES.body,
+    color: COLORS.ink,
   },
 });

@@ -13,18 +13,27 @@ import {
   SPACING,
   Screen,
   SecondaryButton,
-  StatusPill,
   TeacherRegisterResponse,
   getStatusColors,
   getStatusIcon,
   loadLocalDraft,
   saveLocalDraft,
+  triggerLightHaptic,
   useApp,
   useI18n,
 } from '@schoolchapter/ui';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AccessibilityInfo,
+  Animated,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 const STATUS_CHOICES: Exclude<AttendanceStatus, 'unmarked'>[] = [
   'present',
@@ -32,6 +41,89 @@ const STATUS_CHOICES: Exclude<AttendanceStatus, 'unmarked'>[] = [
   'absent',
   'approved_leave',
 ];
+
+function initialsOf(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return (parts[0]![0] ?? '?').toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
+function firstNameOf(fullName: string): string {
+  return fullName.trim().split(/\s+/)[0] ?? fullName;
+}
+
+function SeatTile({
+  fullName,
+  rollNumber,
+  status,
+  statusLabel,
+  font,
+  onPress,
+}: {
+  fullName: string;
+  rollNumber: string;
+  status: AttendanceStatus;
+  statusLabel: string;
+  font: (w?: 'regular' | 'medium' | 'semibold' | 'bold') => string;
+  onPress: () => void;
+}) {
+  const colors = getStatusColors(status);
+  const icon = getStatusIcon(status);
+  const [scale] = useState(() => new Animated.Value(1));
+  const prevStatusRef = useRef<AttendanceStatus>(status);
+
+  useEffect(() => {
+    if (prevStatusRef.current === status) return;
+    prevStatusRef.current = status;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduced) => {
+        if (reduced) return;
+        Animated.sequence([
+          Animated.timing(scale, { toValue: 0.94, duration: 70, useNativeDriver: true }),
+          Animated.spring(scale, { toValue: 1, friction: 6, tension: 160, useNativeDriver: true }),
+        ]).start();
+      })
+      .catch(() => {});
+  }, [scale, status]);
+
+  return (
+    <Animated.View style={[styles.seatCell, { transform: [{ scale }] }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${fullName}, ${rollNumber}, ${statusLabel}`}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.seatCard,
+          { backgroundColor: colors.bg },
+          pressed && styles.seatPressed,
+        ]}
+      >
+        <View style={styles.seatTopRow}>
+          <Text style={[styles.seatRoll, { fontFamily: font('semibold') }]}>{rollNumber}</Text>
+          <Ionicons name={icon} size={18} color={colors.text} />
+        </View>
+        <View style={[styles.avatar, { backgroundColor: COLORS.white }]}>
+          <Text style={[styles.avatarText, { fontFamily: font('bold'), color: colors.text }]}>
+            {initialsOf(fullName)}
+          </Text>
+        </View>
+        <Text
+          numberOfLines={1}
+          style={[styles.seatName, { fontFamily: font('semibold') }]}
+        >
+          {firstNameOf(fullName)}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[styles.seatStatus, { fontFamily: font('semibold'), color: colors.text }]}
+        >
+          {statusLabel}
+        </Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
 
 export default function TeacherRegisterScreen() {
   const router = useRouter();
@@ -134,6 +226,7 @@ export default function TeacherRegisterScreen() {
 
   const handleMarkEveryonePresent = () => {
     if (!data) return;
+    triggerLightHaptic();
     const next: Record<string, AttendanceStatus> = {};
     for (const row of data.roster) {
       next[row.student.id] = 'present';
@@ -143,6 +236,7 @@ export default function TeacherRegisterScreen() {
   };
 
   const handleChooseStatus = (studentId: string, status: AttendanceStatus) => {
+    triggerLightHaptic();
     setStatuses((prev) => {
       const next = { ...prev, [studentId]: status };
       persistDraft(next);
@@ -161,6 +255,18 @@ export default function TeacherRegisterScreen() {
         row.rollNumber.toLowerCase().includes(q),
     );
   }, [data, search]);
+
+  const summary = useMemo(() => {
+    const total = data?.roster.length ?? 0;
+    let marked = 0;
+    let absent = 0;
+    for (const row of data?.roster ?? []) {
+      const st = statuses[row.student.id] ?? 'unmarked';
+      if (st !== 'unmarked') marked += 1;
+      if (st === 'absent') absent += 1;
+    }
+    return { total, marked, absent };
+  }, [data, statuses]);
 
   if (!actor || accessDenied) {
     return (
@@ -192,21 +298,32 @@ export default function TeacherRegisterScreen() {
       onBack={() => router.back()}
       scroll={false}
       footer={
-        <PrimaryButton
-          label={t.teacher.checkAndSend}
-          icon="arrow-forward"
-          onPress={() => {
-            persistDraft(statuses);
-            router.push(`/teacher/register/${data.section.id}/check`);
-          }}
-        />
+        <View style={styles.footerRow}>
+          <View style={styles.counterCol}>
+            <Text style={[styles.counterPrimary, { fontFamily: font('bold') }]}>
+              {interpolate(t.teacher.markedSummary, {
+                marked: summary.marked,
+                total: summary.total,
+              })}
+            </Text>
+            <Text style={[styles.counterSub, { fontFamily: font('medium') }]}>
+              {interpolate(t.teacher.absentCountShort, { count: summary.absent })}
+            </Text>
+          </View>
+          <View style={styles.footerBtnWrap}>
+            <PrimaryButton
+              label={t.teacher.checkAndSend}
+              icon="arrow-forward"
+              onPress={() => {
+                persistDraft(statuses);
+                router.push(`/teacher/register/${data.section.id}/check`);
+              }}
+            />
+          </View>
+        </View>
       }
     >
       <View style={styles.topControls}>
-        <Text style={[styles.countText, { fontFamily: font('medium') }]}>
-          {interpolate(t.teacher.enrolledCount, { count: data.roster.length })}
-        </Text>
-
         <SecondaryButton
           label={t.teacher.everyoneIsHere}
           icon="checkmark-done-outline"
@@ -229,30 +346,28 @@ export default function TeacherRegisterScreen() {
       <FlatList
         data={filteredRoster}
         keyExtractor={(item) => item.student.id}
+        numColumns={3}
+        columnWrapperStyle={styles.gridRow}
+        contentContainerStyle={styles.gridContent}
         showsVerticalScrollIndicator={false}
-        ItemSeparatorComponent={() => <View style={styles.divider} />}
         renderItem={({ item }) => {
           const current = statuses[item.student.id] ?? 'unmarked';
           return (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
+            <SeatTile
+              fullName={item.student.fullName}
+              rollNumber={item.rollNumber}
+              status={current}
+              statusLabel={t.status[current]}
+              font={font}
+              onPress={() => {
+                triggerLightHaptic();
                 setActiveStudent({
                   id: item.student.id,
                   fullName: item.student.fullName,
                   rollNumber: item.rollNumber,
-                })
-              }
-              style={({ pressed }) => [styles.studentRow, pressed && styles.studentRowPressed]}
-            >
-              <Text style={[styles.roll, { fontFamily: font('semibold') }]}>
-                {item.rollNumber}
-              </Text>
-              <Text style={[styles.studentName, { fontFamily: font('medium') }]}>
-                {item.student.fullName}
-              </Text>
-              <StatusPill status={current} />
-            </Pressable>
+                });
+              }}
+            />
           );
         }}
       />
@@ -285,11 +400,11 @@ export default function TeacherRegisterScreen() {
                   isSelected && { borderColor: colors.text, borderWidth: 2 },
                 ]}
               >
-                <Ionicons name={icon} size={22} color={colors.text} />
+                <Ionicons name={icon} size={24} color={colors.text} />
                 <Text
                   style={[
                     styles.choiceText,
-                    { fontFamily: font('semibold'), color: colors.text },
+                    { fontFamily: font('bold'), color: colors.text },
                   ]}
                 >
                   {t.status[status]}
@@ -305,11 +420,7 @@ export default function TeacherRegisterScreen() {
 
 const styles = StyleSheet.create({
   topControls: {
-    gap: LAYOUT.insideGap,
-  },
-  countText: {
-    fontSize: FONT_SIZES.label,
-    color: COLORS.muted,
+    gap: SPACING.xs,
   },
   searchWrap: {
     minHeight: LAYOUT.minTouchTarget,
@@ -318,9 +429,7 @@ const styles = StyleSheet.create({
     gap: SPACING.xs,
     paddingHorizontal: SPACING.sm,
     borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.white,
+    backgroundColor: COLORS.status.unmarked.bg,
   },
   searchInput: {
     flex: 1,
@@ -328,35 +437,81 @@ const styles = StyleSheet.create({
     color: COLORS.ink,
     paddingVertical: SPACING.xs,
   },
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.line,
+  gridContent: {
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.md,
+    gap: SPACING.xs,
   },
-  studentRow: {
-    minHeight: 55,
+  gridRow: {
+    gap: SPACING.xs,
+  },
+  seatCell: {
+    flex: 1,
+    maxWidth: '33.33%',
+  },
+  seatCard: {
+    minHeight: 118,
+    borderRadius: LAYOUT.cardRadius,
+    padding: SPACING.xs,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  seatPressed: {
+    opacity: 0.85,
+  },
+  seatTopRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  seatRoll: {
+    fontSize: 12,
+    color: COLORS.muted,
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: FONT_SIZES.label,
+  },
+  seatName: {
+    fontSize: FONT_SIZES.label,
+    color: COLORS.ink,
+  },
+  seatStatus: {
+    fontSize: 12,
+  },
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,
-    paddingVertical: SPACING.sm,
   },
-  studentRowPressed: {
-    backgroundColor: COLORS.orangeSoft,
+  counterCol: {
+    minWidth: 105,
+    gap: 2,
   },
-  roll: {
-    width: 34,
-    fontSize: FONT_SIZES.body,
-    color: COLORS.muted,
-  },
-  studentName: {
-    flex: 1,
-    fontSize: FONT_SIZES.body,
+  counterPrimary: {
+    fontSize: FONT_SIZES.label,
     color: COLORS.ink,
+  },
+  counterSub: {
+    fontSize: 12,
+    color: COLORS.status.absent.text,
+  },
+  footerBtnWrap: {
+    flex: 1,
   },
   choiceList: {
     gap: LAYOUT.insideGap,
   },
   choiceButton: {
-    minHeight: LAYOUT.mainButtonHeight,
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,

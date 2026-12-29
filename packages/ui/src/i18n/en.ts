@@ -56,6 +56,9 @@ export const en = {
     attended: 'Attended',
     verified: 'Verified',
     pending: 'Pending',
+    now: 'Now',
+    moreHeading: 'More',
+    needsActionHeading: 'Needs action',
   },
   status: {
     present: 'Present',
@@ -243,6 +246,8 @@ export const en = {
     reasonLabel: 'Reason',
     sendToPrincipal: 'Send to Principal',
     notEnteredYet: 'Not entered yet',
+    markedSummary: '{{marked}}/{{total}} marked',
+    absentCountShort: '{{count}} absent',
   },
   family: {
     switchChild: 'Switch child',
@@ -336,6 +341,8 @@ export const en = {
     noPeriodsToday: 'No periods scheduled today.',
     substituteTag: 'Substitute',
     myResultsHeading: 'My results',
+    tonightsHomework: 'Tonight’s homework',
+    homeworkCountHint: '{{count}} due',
   },
   office: {
     title: 'To call',
@@ -381,6 +388,8 @@ export const en = {
     titleLabel: 'Title',
     messageLabel: 'Message',
     sendToBranchFamilies: 'Send to branch families',
+    waitingCountHero: '{{count}} waiting',
+    allCaughtUpHero: 'All caught up',
   },
   leadership: {
     overviewTitle: 'School today',
@@ -438,6 +447,7 @@ export const en = {
     recordSettlementBtn: 'Record external settlement (Paid)',
     payslipReleasedFeedback: 'Payslip released privately to employee.',
     payslipSettledFeedback: 'Marked settled.',
+    moneyOverviewHeading: 'Fees collected vs due',
   },
   hub: {
     calendarTitle: 'School Calendar',

@@ -104,16 +104,19 @@ describe('SchoolChapter Staff Teacher register flow', () => {
       </I18nProvider>,
     );
 
-    await waitFor(() => expect(screen.getByText('Diya Rao')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Diya')).toBeTruthy());
+    expect(screen.getByText('DR')).toBeTruthy();
 
     await fireEvent.press(screen.getByText('Everyone is here'));
     expect(screen.getAllByText('Present')).toHaveLength(2);
+    expect(screen.getByText('2/2 marked')).toBeTruthy();
 
-    await fireEvent.press(screen.getByText('Diya Rao'));
+    await fireEvent.press(screen.getByText('Diya'));
     await waitFor(() => expect(screen.getByText('Absent')).toBeTruthy());
     await fireEvent.press(screen.getByText('Absent'));
 
     expect(screen.getByText('Absent')).toBeTruthy();
+    expect(screen.getByText('1 absent')).toBeTruthy();
 
     await fireEvent.press(screen.getByText('Check and send'));
     expect(mockPush).toHaveBeenCalledWith(`/teacher/register/${LAKEVIEW_IDS.secMadhapur7A}/check`);

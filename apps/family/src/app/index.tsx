@@ -1,15 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
+  BookmarkLogoMark,
   COLORS,
   DemoPersona,
+  DividerRow,
   ErrorState,
   FONT_SIZES,
   LAYOUT,
   LoadingState,
   ProfileSheet,
   QuietButton,
+  SHADOWS,
   SPACING,
   Screen,
+  triggerLightHaptic,
   useApp,
   useI18n,
 } from '@schoolchapter/ui';
@@ -63,6 +67,7 @@ export default function FamilySignInScreen() {
   }, [api, refreshVersion, t.common.serverUnreachableBody]);
 
   const handlePickPerson = (persona: DemoPersona) => {
+    triggerLightHaptic();
     signIn(persona);
     if (persona.role === 'student') {
       router.replace('/student');
@@ -71,9 +76,7 @@ export default function FamilySignInScreen() {
     }
   };
 
-  const filteredPeople = roleChoice
-    ? people.filter((p) => p.role === roleChoice)
-    : [];
+  const filteredPeople = roleChoice ? people.filter((p) => p.role === roleChoice) : [];
 
   return (
     <Screen
@@ -90,11 +93,9 @@ export default function FamilySignInScreen() {
       }
     >
       <View style={styles.brandBlock}>
-        <View style={styles.mark}>
-          <Ionicons name="book" size={24} color={COLORS.orange} />
-        </View>
+        <BookmarkLogoMark size={55} />
         <Text style={[styles.appName, { fontFamily: font('bold') }]}>{FAMILY_BRAND.appName}</Text>
-        <Text style={[styles.prompt, { fontFamily: font('regular') }]}>
+        <Text style={[styles.prompt, { fontFamily: font('medium') }]}>
           {roleChoice === 'guardian'
             ? t.signIn.pickParent
             : roleChoice === 'student'
@@ -107,56 +108,54 @@ export default function FamilySignInScreen() {
         <View style={styles.choiceStack}>
           <Pressable
             accessibilityRole="button"
-            onPress={() => setRoleChoice('guardian')}
-            style={({ pressed }) => [styles.bigChoice, pressed && styles.bigChoicePressed]}
+            onPress={() => {
+              triggerLightHaptic();
+              setRoleChoice('guardian');
+            }}
+            style={({ pressed }) => [styles.raisedChoice, pressed && styles.choicePressed]}
           >
             <View style={styles.choiceIcon}>
               <Ionicons name="people" size={26} color={COLORS.orange} />
             </View>
-            <Text style={[styles.bigChoiceLabel, { fontFamily: font('semibold') }]}>
+            <Text style={[styles.bigChoiceLabel, { fontFamily: font('bold') }]}>
               {t.signIn.iAmParent}
             </Text>
-            <Ionicons name="chevron-forward" size={22} color={COLORS.orange} />
+            <Ionicons name="chevron-forward" size={22} color={COLORS.orangeAction} />
           </Pressable>
 
           <Pressable
             accessibilityRole="button"
-            onPress={() => setRoleChoice('student')}
-            style={({ pressed }) => [styles.bigChoice, pressed && styles.bigChoicePressed]}
+            onPress={() => {
+              triggerLightHaptic();
+              setRoleChoice('student');
+            }}
+            style={({ pressed }) => [styles.raisedChoice, pressed && styles.choicePressed]}
           >
             <View style={styles.choiceIcon}>
               <Ionicons name="school" size={26} color={COLORS.orange} />
             </View>
-            <Text style={[styles.bigChoiceLabel, { fontFamily: font('semibold') }]}>
+            <Text style={[styles.bigChoiceLabel, { fontFamily: font('bold') }]}>
               {t.signIn.iAmStudent}
             </Text>
-            <Ionicons name="chevron-forward" size={22} color={COLORS.orange} />
+            <Ionicons name="chevron-forward" size={22} color={COLORS.orangeAction} />
           </Pressable>
         </View>
       ) : (
-        <View style={styles.choiceStack}>
+        <View style={styles.listWrap}>
           {loading && filteredPeople.length === 0 ? <LoadingState /> : null}
           {error && filteredPeople.length === 0 ? (
             <ErrorState message={error} onRetry={() => void loadPeople()} />
           ) : null}
 
-          {filteredPeople.map((person) => (
-            <Pressable
+          {filteredPeople.map((person, idx) => (
+            <DividerRow
               key={`${person.personId}-${person.role}`}
-              accessibilityRole="button"
+              icon={person.role === 'student' ? 'school-outline' : 'person-outline'}
+              title={person.fullName}
+              subtitle={person.subtitle}
+              isLast={idx === filteredPeople.length - 1}
               onPress={() => handlePickPerson(person)}
-              style={({ pressed }) => [styles.personRow, pressed && styles.bigChoicePressed]}
-            >
-              <View style={styles.personText}>
-                <Text style={[styles.personName, { fontFamily: font('semibold') }]}>
-                  {person.fullName}
-                </Text>
-                <Text style={[styles.personSub, { fontFamily: font('regular') }]}>
-                  {person.subtitle}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={COLORS.orange} />
-            </Pressable>
+            />
           ))}
         </View>
       )}
@@ -177,46 +176,38 @@ export default function FamilySignInScreen() {
 
 const styles = StyleSheet.create({
   brandBlock: {
+    paddingTop: SPACING.sm,
     gap: LAYOUT.insideGap,
   },
-  mark: {
-    width: 48,
-    height: 48,
-    borderRadius: LAYOUT.cardRadius,
-    backgroundColor: COLORS.orangeSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   appName: {
-    fontSize: FONT_SIZES.title,
+    fontSize: FONT_SIZES.hero,
+    lineHeight: 46,
     color: COLORS.ink,
   },
   prompt: {
-    fontSize: FONT_SIZES.body,
+    fontSize: FONT_SIZES.heading,
     color: COLORS.muted,
   },
   choiceStack: {
-    gap: LAYOUT.insideGap,
+    gap: SPACING.md,
   },
-  bigChoice: {
-    minHeight: 76,
+  raisedChoice: {
+    minHeight: 84,
     flexDirection: 'row',
     alignItems: 'center',
     gap: LAYOUT.insideGap,
     paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    paddingVertical: SPACING.md,
     borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
     backgroundColor: COLORS.white,
+    ...SHADOWS.raised,
   },
-  bigChoicePressed: {
+  choicePressed: {
     backgroundColor: COLORS.orangeSoft,
-    borderColor: COLORS.orange,
   },
   choiceIcon: {
-    width: 48,
-    height: 48,
+    width: 52,
+    height: 52,
     borderRadius: LAYOUT.cardRadius,
     backgroundColor: COLORS.orangeSoft,
     alignItems: 'center',
@@ -227,30 +218,8 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.heading,
     color: COLORS.ink,
   },
-  personRow: {
-    minHeight: 68,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.white,
-  },
-  personText: {
-    flex: 1,
+  listWrap: {
     gap: SPACING.tiny,
-  },
-  personName: {
-    fontSize: FONT_SIZES.heading,
-    color: COLORS.ink,
-  },
-  personSub: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.muted,
   },
   demoNote: {
     fontSize: FONT_SIZES.label,

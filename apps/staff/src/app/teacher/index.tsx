@@ -7,10 +7,13 @@ import {
 } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
+  ActionCard,
+  BookmarkHeader,
   BottomSheet,
   BottomTabBar,
   COLORS,
   DatePickerField,
+  DividerRow,
   EmptyState,
   ErrorState,
   FONT_SIZES,
@@ -43,6 +46,7 @@ import {
   formatMarkStatusLabel,
   loadLocalDraft,
   loadPendingSubmission,
+  triggerSuccessHaptic,
   useApp,
   useAutoRefresh,
   useI18n,
@@ -56,7 +60,7 @@ type TeacherTab = 'today' | 'classes' | 'exams' | 'mywork';
 export default function TeacherHomeScreen() {
   const router = useRouter();
   const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
-  const { api, actor, demoDate, triggerRefresh } = useApp();
+  const { api, actor, session, demoDate, triggerRefresh } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
 
@@ -193,6 +197,7 @@ export default function TeacherHomeScreen() {
           .filter(Boolean),
       });
       setLessonSheetOpen(false);
+      triggerSuccessHaptic();
       setFeedback(t.teacher.lessonPublishedFeedback);
       await loadData();
     } catch (err) {
@@ -224,6 +229,7 @@ export default function TeacherHomeScreen() {
       });
       setMarkStudent(null);
       setMarkRemark('');
+      triggerSuccessHaptic();
       setFeedback(t.teacher.markSavedFeedback);
       await loadData();
     } catch (err) {
@@ -240,6 +246,7 @@ export default function TeacherHomeScreen() {
     setSaveError(null);
     try {
       const res = await modApi.recordStaffPunch(actor, demoDate, { action });
+      triggerSuccessHaptic();
       const stamped =
         action === 'check_in' ? res.record.checkInAt ?? '' : res.record.checkOutAt ?? '';
       setFeedback(
@@ -268,6 +275,7 @@ export default function TeacherHomeScreen() {
       });
       setLeaveSheetOpen(false);
       setLeaveReason('');
+      triggerSuccessHaptic();
       setFeedback(
         interpolate(t.teacher.leaveSentFeedback, {
           date: formatShortSchoolDate(leaveDate, language),
@@ -295,6 +303,29 @@ export default function TeacherHomeScreen() {
     ? (workspace?.students ?? []).filter((s) => s.sectionId === activeExamSheet.sectionId)
     : [];
 
+  const primaryHeroHeadline = primarySection
+    ? primarySection.registerStatus === 'submitted'
+      ? primarySection.counts.absent === 0
+        ? t.teacher.sentZeroAbsent
+        : interpolate(t.teacher.sentStatus, { absent: primarySection.counts.absent })
+      : primarySection.registerStatus === 'incomplete'
+        ? interpolate(t.teacher.incompleteStatus, {
+            marked: primarySection.counts.enrolled - primarySection.counts.unmarked,
+            total: primarySection.counts.enrolled,
+          })
+        : interpolate(t.teacher.registerTitle, { section: primarySection.sectionName })
+    : t.teacher.todayTitle;
+
+  const heroHeader =
+    tab === 'today' ? (
+      <BookmarkHeader
+        eyebrow={session?.fullName ?? t.teacher.todayTitle}
+        subtitle={formatSchoolDate(demoDate, language)}
+        heroText={primaryHeroHeadline}
+        onOpenProfile={() => setProfileOpen(true)}
+      />
+    ) : undefined;
+
   return (
     <Screen
       title={
@@ -307,6 +338,7 @@ export default function TeacherHomeScreen() {
               : t.tabs.myWork
       }
       subtitle={formatSchoolDate(demoDate, language)}
+      heroHeader={heroHeader}
       onOpenProfile={() => setProfileOpen(true)}
       refreshing={loading}
       onRefresh={() => void loadData()}
@@ -349,7 +381,7 @@ export default function TeacherHomeScreen() {
             const markedCount = sec.counts.enrolled - sec.counts.unmarked;
 
             return (
-              <SurfaceCard key={sec.sectionId}>
+              <ActionCard key={sec.sectionId}>
                 <View style={styles.betweenRow}>
                   <View style={styles.flex}>
                     <Text style={[styles.sectionTitle, { fontFamily: font('bold') }]}>
@@ -407,24 +439,24 @@ export default function TeacherHomeScreen() {
                     onPress={() => router.push(`/teacher/register/${sec.sectionId}`)}
                   />
                 )}
-              </SurfaceCard>
+              </ActionCard>
             );
           })}
 
           {primarySection ? (
-            <>
-              <SecondaryButton
-                label={t.teacher.postLessonBtn}
+            <View>
+              <DividerRow
                 icon="create-outline"
-                tone="soft"
+                title={t.teacher.postLessonBtn}
                 onPress={() => setLessonSheetOpen(true)}
               />
-              <SecondaryButton
-                label={t.teacher.calendarSyllabusBtn}
+              <DividerRow
                 icon="calendar-outline"
+                title={t.teacher.calendarSyllabusBtn}
                 onPress={() => router.push('/tools?initialTab=academics')}
+                isLast
               />
-            </>
+            </View>
           ) : null}
 
           {workspace && workspace.timetable.length > 0 ? (

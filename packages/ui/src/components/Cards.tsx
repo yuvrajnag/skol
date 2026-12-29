@@ -1,22 +1,92 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useI18n } from '../i18n';
-import { COLORS, FONT_SIZES, LAYOUT, SPACING } from '../tokens';
+import { COLORS, FONT_SIZES, LAYOUT, SHADOWS, SPACING } from '../tokens';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
+/**
+ * Clean surface container:
+ * - 'white' (plain): calm divider-separated surface without heavy surrounding box borders
+ * - 'soft': warm #FFF3EA tinted area
+ * - 'raised': elevated white card with soft shadow, reserved ONLY for the thing to act on
+ */
 export function SurfaceCard({
   tone = 'white',
   children,
 }: {
-  tone?: 'white' | 'soft';
+  tone?: 'white' | 'soft' | 'raised';
   children: React.ReactNode;
 }) {
   return (
-    <View style={[styles.card, tone === 'soft' && styles.cardSoft]}>
+    <View
+      style={[
+        styles.card,
+        tone === 'soft' && styles.cardSoft,
+        tone === 'raised' && styles.cardRaised,
+      ]}
+    >
       {children}
     </View>
+  );
+}
+
+/**
+ * Elevated action card with soft shadow — use ONLY for the single item needing action on a screen.
+ */
+export function ActionCard({ children }: { children: React.ReactNode }) {
+  return <View style={[styles.card, styles.cardRaised]}>{children}</View>;
+}
+
+/**
+ * Plain hairline-divided list row (no surrounding box border).
+ */
+export function DividerRow({
+  icon,
+  title,
+  subtitle,
+  rightText,
+  onPress,
+  isLast = false,
+}: {
+  icon?: IconName;
+  title: string;
+  subtitle?: string;
+  rightText?: string;
+  onPress?: () => void;
+  isLast?: boolean;
+}) {
+  const { font } = useI18n();
+  const content = (
+    <View style={[styles.divRow, !isLast && styles.divRowBorder]}>
+      {icon ? (
+        <View style={styles.divIcon}>
+          <Ionicons name={icon} size={20} color={COLORS.orange} />
+        </View>
+      ) : null}
+      <View style={styles.divText}>
+        <Text style={[styles.divTitle, { fontFamily: font('semibold') }]}>{title}</Text>
+        {subtitle ? (
+          <Text style={[styles.divSub, { fontFamily: font('regular') }]}>{subtitle}</Text>
+        ) : null}
+      </View>
+      {rightText ? (
+        <Text style={[styles.divRight, { fontFamily: font('bold') }]}>{rightText}</Text>
+      ) : null}
+      {onPress ? <Ionicons name="chevron-forward" size={18} color={COLORS.muted} /> : null}
+    </View>
+  );
+
+  if (!onPress) return content;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [pressed && styles.divPressed]}
+    >
+      {content}
+    </Pressable>
   );
 }
 
@@ -34,7 +104,7 @@ export function SectionHeader({
     <View style={styles.sectionHeader}>
       <View style={styles.sectionTitleRow}>
         {icon ? <Ionicons name={icon} size={20} color={COLORS.orange} /> : null}
-        <Text style={[styles.sectionTitle, { fontFamily: font('semibold') }]}>{title}</Text>
+        <Text style={[styles.sectionTitle, { fontFamily: font('bold') }]}>{title}</Text>
       </View>
       {subtitle ? (
         <Text style={[styles.sectionSub, { fontFamily: font('regular') }]}>{subtitle}</Text>
@@ -113,13 +183,17 @@ export function FormField({
   placeholder,
   multiline = false,
   keyboardType = 'default',
+  secureTextEntry = false,
+  autoCapitalize = 'sentences',
 }: {
   label: string;
   value: string;
   onChangeText: (text: string) => void;
   placeholder?: string;
   multiline?: boolean;
-  keyboardType?: 'default' | 'numeric';
+  keyboardType?: 'default' | 'numeric' | 'phone-pad';
+  secureTextEntry?: boolean;
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
 }) {
   const { font } = useI18n();
   return (
@@ -132,6 +206,8 @@ export function FormField({
         placeholderTextColor={COLORS.muted}
         multiline={multiline}
         keyboardType={keyboardType}
+        secureTextEntry={secureTextEntry}
+        autoCapitalize={autoCapitalize}
         style={[
           styles.input,
           multiline && styles.inputMulti,
@@ -144,16 +220,61 @@ export function FormField({
 
 const styles = StyleSheet.create({
   card: {
-    padding: LAYOUT.screenPadding,
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.md,
     borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
     backgroundColor: COLORS.white,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.line,
     gap: LAYOUT.insideGap,
   },
   cardSoft: {
     backgroundColor: COLORS.orangeSoft,
-    borderColor: COLORS.orangeSoft,
+    borderBottomWidth: 0,
+  },
+  cardRaised: {
+    backgroundColor: COLORS.white,
+    borderBottomWidth: 0,
+    ...SHADOWS.raised,
+  },
+  divRow: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingVertical: SPACING.sm,
+  },
+  divRowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.line,
+  },
+  divPressed: {
+    backgroundColor: COLORS.orangeSoft,
+    borderRadius: LAYOUT.cardRadius,
+  },
+  divIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: COLORS.orangeSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  divText: {
+    flex: 1,
+    gap: 2,
+  },
+  divTitle: {
+    fontSize: FONT_SIZES.body,
+    color: COLORS.ink,
+  },
+  divSub: {
+    fontSize: FONT_SIZES.label,
+    color: COLORS.muted,
+  },
+  divRight: {
+    fontSize: FONT_SIZES.body,
+    color: COLORS.orangeAction,
   },
   sectionHeader: {
     gap: SPACING.tiny,
@@ -177,9 +298,7 @@ const styles = StyleSheet.create({
     minWidth: '45%',
     padding: SPACING.md,
     borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.white,
+    backgroundColor: COLORS.orangeSoft,
     gap: SPACING.tiny,
   },
   statLabel: {

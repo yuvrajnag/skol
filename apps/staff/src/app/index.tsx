@@ -1,7 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
 import {
+  BookmarkLogoMark,
   COLORS,
   DemoPersona,
+  DividerRow,
   ErrorState,
   FONT_SIZES,
   LAYOUT,
@@ -10,12 +11,13 @@ import {
   QuietButton,
   SPACING,
   Screen,
+  triggerLightHaptic,
   useApp,
   useI18n,
 } from '@schoolchapter/ui';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { STAFF_BRAND } from '../config/brand';
 
 export default function StaffSignInScreen() {
@@ -62,6 +64,7 @@ export default function StaffSignInScreen() {
   }, [api, refreshVersion, t.common.serverUnreachableBody]);
 
   const handleSelect = (persona: DemoPersona) => {
+    triggerLightHaptic();
     signIn(persona);
     if (persona.role === 'teacher') {
       router.replace('/teacher');
@@ -88,11 +91,9 @@ export default function StaffSignInScreen() {
       }
     >
       <View style={styles.brandBlock}>
-        <View style={styles.mark}>
-          <Ionicons name="book" size={24} color={COLORS.orange} />
-        </View>
+        <BookmarkLogoMark size={55} />
         <Text style={[styles.appName, { fontFamily: font('bold') }]}>{STAFF_BRAND.appName}</Text>
-        <Text style={[styles.prompt, { fontFamily: font('regular') }]}>
+        <Text style={[styles.prompt, { fontFamily: font('medium') }]}>
           {t.signIn.staffPrompt}
         </Text>
       </View>
@@ -103,23 +104,21 @@ export default function StaffSignInScreen() {
       ) : null}
 
       <View style={styles.list}>
-        {people.map((person) => (
-          <Pressable
+        {people.map((person, idx) => (
+          <DividerRow
             key={`${person.personId}-${person.role}`}
-            accessibilityRole="button"
+            icon={
+              person.role === 'teacher'
+                ? 'clipboard-outline'
+                : person.role === 'office'
+                  ? 'call-outline'
+                  : 'school-outline'
+            }
+            title={person.fullName}
+            subtitle={person.subtitle}
+            isLast={idx === people.length - 1}
             onPress={() => handleSelect(person)}
-            style={({ pressed }) => [styles.personRow, pressed && styles.personRowPressed]}
-          >
-            <View style={styles.personText}>
-              <Text style={[styles.personName, { fontFamily: font('semibold') }]}>
-                {person.fullName}
-              </Text>
-              <Text style={[styles.personSub, { fontFamily: font('regular') }]}>
-                {person.subtitle}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={20} color={COLORS.orange} />
-          </Pressable>
+          />
         ))}
       </View>
 
@@ -139,55 +138,20 @@ export default function StaffSignInScreen() {
 
 const styles = StyleSheet.create({
   brandBlock: {
+    paddingTop: SPACING.sm,
     gap: LAYOUT.insideGap,
   },
-  mark: {
-    width: 48,
-    height: 48,
-    borderRadius: LAYOUT.cardRadius,
-    backgroundColor: COLORS.orangeSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   appName: {
-    fontSize: FONT_SIZES.title,
+    fontSize: FONT_SIZES.hero,
+    lineHeight: 46,
     color: COLORS.ink,
   },
   prompt: {
-    fontSize: FONT_SIZES.body,
+    fontSize: FONT_SIZES.heading,
     color: COLORS.muted,
   },
   list: {
-    gap: LAYOUT.insideGap,
-  },
-  personRow: {
-    minHeight: 68,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.white,
-  },
-  personRowPressed: {
-    backgroundColor: COLORS.orangeSoft,
-    borderColor: COLORS.orange,
-  },
-  personText: {
-    flex: 1,
     gap: SPACING.tiny,
-  },
-  personName: {
-    fontSize: FONT_SIZES.heading,
-    color: COLORS.ink,
-  },
-  personSub: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.muted,
   },
   demoNote: {
     fontSize: FONT_SIZES.label,

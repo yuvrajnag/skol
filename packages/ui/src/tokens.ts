@@ -11,6 +11,8 @@ export const COLORS = {
   line: '#EFEBE8',
   orange: '#FF6A00',
   orangeAction: '#C2410C',
+  orangeHeaderStart: '#C2410C',
+  orangeHeaderEnd: '#9A3412',
   orangeSoft: '#FFF3EA',
 
   status: {
@@ -19,6 +21,16 @@ export const COLORS = {
     absent: { text: '#B3261E', bg: '#FBEAE8' },
     leave: { text: '#2E5AA8', bg: '#E8F0FC' },
     unmarked: { text: '#57534E', bg: '#F5F3F1' },
+  },
+} as const;
+
+export const SHADOWS = {
+  raised: {
+    shadowColor: '#1C1917',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    elevation: 4,
   },
 } as const;
 

@@ -66,6 +66,9 @@ export const te: DeepStringify<TranslationDictionary> = {
     attended: 'హాజరయ్యారు', // REVIEW(te)
     verified: 'ధృవీకరించబడింది', // REVIEW(te)
     pending: 'పెండింగ్‌లో ఉంది', // REVIEW(te)
+    now: 'ఇప్పుడు', // REVIEW(te)
+    moreHeading: 'మరిన్ని', // REVIEW(te)
+    needsActionHeading: 'చేయవలసినవి', // REVIEW(te)
   },
   status: {
     present: 'హాజరు', // REVIEW(te)
@@ -251,6 +254,8 @@ export const te: DeepStringify<TranslationDictionary> = {
     reasonLabel: 'కారణం', // REVIEW(te)
     sendToPrincipal: 'ప్రిన్సిపాల్‌కు పంపండి', // REVIEW(te)
     notEnteredYet: 'ఇంకా నమోదు చేయలేదు', // REVIEW(te)
+    markedSummary: '{{total}} లో {{marked}} గుర్తించారు', // REVIEW(te)
+    absentCountShort: '{{count}} గైర్హాజరు', // REVIEW(te)
   },
   family: {
     switchChild: 'బిడ్డను మార్చండి', // REVIEW(te)
@@ -342,6 +347,8 @@ export const te: DeepStringify<TranslationDictionary> = {
     noPeriodsToday: 'ఈరోజు తరగతులు లేవు.', // REVIEW(te)
     substituteTag: 'ప్రత్యామ్నాయం', // REVIEW(te)
     myResultsHeading: 'నా ఫలితాలు', // REVIEW(te)
+    tonightsHomework: 'ఈ రాత్రి హోంవర్క్', // REVIEW(te)
+    homeworkCountHint: '{{count}} ఉన్నాయి', // REVIEW(te)
   },
   office: {
     title: 'కాల్ చేయవలసినవి', // REVIEW(te)
@@ -387,6 +394,8 @@ export const te: DeepStringify<TranslationDictionary> = {
     titleLabel: 'శీర్షిక', // REVIEW(te)
     messageLabel: 'సందేశం', // REVIEW(te)
     sendToBranchFamilies: 'శాఖ కుటుంబాలకు పంపండి', // REVIEW(te)
+    waitingCountHero: '{{count}} మంది వేచి ఉన్నారు', // REVIEW(te)
+    allCaughtUpHero: 'అన్నీ పూర్తయ్యాయి', // REVIEW(te)
   },
   leadership: {
     overviewTitle: 'ఈరోజు పాఠశాల', // REVIEW(te)
@@ -441,6 +450,7 @@ export const te: DeepStringify<TranslationDictionary> = {
     recordSettlementBtn: 'చెల్లింపు పూర్తయిందని నమోదు చేయండి', // REVIEW(te)
     payslipReleasedFeedback: 'పేస్లిప్ ఉద్యోగికి వ్యక్తిగతంగా విడుదల చేయబడింది.', // REVIEW(te)
     payslipSettledFeedback: 'చెల్లింపు పూర్తయినట్లు గుర్తించబడింది.', // REVIEW(te)
+    moneyOverviewHeading: 'వసూలైన ఫీజు vs బకాయి', // REVIEW(te)
   },
   hub: {
     calendarTitle: 'పాఠశాల క్యాలెండర్', // REVIEW(te)

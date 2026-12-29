@@ -22,8 +22,15 @@ Last updated: 2026-12-29
 
 ---
 
+### Part B — Redesign *(Complete)*
+- [x] **B1–B2: Signature SVG Bookmark Header, Editorial Hierarchy, Screen Redesigns, SVG Empty States & Haptics**
+  - *Details:* Installed `react-native-svg` and `expo-haptics`; built `BookmarkHeader` (`#C2410C` → `#9A3412` SVG gradient with bookmark notch, white text, home screens only), `BookmarkLogoMark`, `AttendanceRing`, `ProgressBarLine`, `MoneyComparisonBar`, `ActionCard` (soft-shadow raised card reserved for the thing to act on), `DividerRow` (plain hairline-divided lists without box borders around everything), `EmptyIllustration` (original two-tone `#1C1917` + `#FF6A00` line drawings), reduced-motion-aware `BottomSheet`, `SeatTile` scale animation, and `SentTick` + light/success haptics on save.
+  - *Redesigned screens:* Family Sign-In, Staff Sign-In, Parent Home (bookmark hero, horizontal Today's classes ribbon with "Now" marker, Needs Action divider list, single "More" list), Student Home (bookmark hero, Tonight's homework large tick rows, Pack My Bag tick rows), Teacher Home, Teacher Register (3-column seat grid with initials, first name, roll number, colour+icon+word status, 4 large choices sheet, live counter beside bottom primary button), Office Home (call waiting count hero + raised top call card), Principal/Owner Overview (attendance ring hero, per-class/branch progress bars, money collected vs money due bar).
+  - *Verified how:* `npm run verify` (typecheck + lint + all tests including hard-coded text guard & EN/TE parity).
+
+---
+
 ## In Progress
-- [ ] **Part B:** Visual redesign (SVG Bookmark header, `#C2410C`→`#9A3412` gradient, Plus Jakarta Sans hierarchy, Parent Home classes ribbon, Teacher 3-col seat grid, Principal attendance ring & bars, Student tick-rows + Pack My Bag, Office call hero, SVG empty states, haptics + reduced motion).
 - [ ] **Part C:** Real accounts & PostgreSQL/Prisma schema, Argon2/scrypt passwords, lockout, secure storage sessions, sign-out all devices, parental consent gate before under-18 student sign-in, fake dev OTP, remove `x-actor-*` headers & demo pickers from release.
 - [ ] **Part D:** Missing screens (Setup CRUD, Bulk CSV Import commit + error list, Timetable editor + week view, Exam & Fee builders, Calendar event creation & Study Library file upload/viewer, Monthly attendance history, Receipt & Report Card downloads, Push notifications dev-build setup, Change password, Real school Help contact, Privacy Policy, Account Deletion Request) + updated `BRIEF.md` audit table.
 - [ ] **Part E:** Pre-release hardening (app icon & splash, EAS config, Play Data Safety & DPDP parental consent checklist, offline/slow-network verification, full English + Telugu screenshots of every screen).

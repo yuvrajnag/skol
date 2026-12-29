@@ -10,15 +10,21 @@ import {
 } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
+  ActionCard,
+  AttendanceRing,
+  BookmarkHeader,
   BottomTabBar,
   COLORS,
+  DividerRow,
   EmptyState,
   ErrorState,
   FONT_SIZES,
   LAYOUT,
   LoadingState,
+  MoneyComparisonBar,
   PrimaryButton,
   ProfileSheet,
+  ProgressBarLine,
   SPACING,
   SaveErrorBanner,
   Screen,
@@ -33,6 +39,7 @@ import {
   formatLeaveStatusLabel,
   formatLeaveTypeLabel,
   formatPayslipApprovalLabel,
+  triggerSuccessHaptic,
   useApp,
   useAutoRefresh,
   useI18n,
@@ -122,6 +129,7 @@ export default function LeadershipHomeScreen() {
     setSaveError(null);
     try {
       await modApi.publishExamMarks(actor, { sectionId, examName, subject });
+      triggerSuccessHaptic();
       setFeedback(
         interpolate(t.leadership.publishedMarksFeedback, { exam: examName, subject }),
       );
@@ -138,6 +146,7 @@ export default function LeadershipHomeScreen() {
     setSaveError(null);
     try {
       await modApi.reviewStaffLeave(actor, leaveId, approve);
+      triggerSuccessHaptic();
       setFeedback(
         approve ? t.leadership.leaveApprovedFeedback : t.leadership.leaveDeclinedFeedback,
       );
@@ -154,6 +163,7 @@ export default function LeadershipHomeScreen() {
     setSaveError(null);
     try {
       await modApi.assignSubstitute(actor, { periodId, substitutePersonId });
+      triggerSuccessHaptic();
       setFeedback(t.leadership.substituteAssignedFeedback);
       await loadData();
     } catch (err) {
@@ -171,6 +181,7 @@ export default function LeadershipHomeScreen() {
         action,
         paymentReference: action === 'mark_paid' ? 'NEFT-SETTLED' : undefined,
       });
+      triggerSuccessHaptic();
       setFeedback(
         action === 'release'
           ? t.leadership.payslipReleasedFeedback
@@ -213,10 +224,53 @@ export default function LeadershipHomeScreen() {
     },
   ];
 
+  const heroHeader =
+    tab === 'overview' ? (
+      <BookmarkHeader
+        eyebrow={title}
+        subtitle={formatSchoolDate(demoDate, language)}
+        onOpenProfile={() => setProfileOpen(true)}
+      >
+        {activeCounts ? (
+          <View style={styles.heroRingRow}>
+            <AttendanceRing
+              ratePercent={activeCounts.ratePercent}
+              label={formatAttendanceRate(activeCounts.ratePercent)}
+              size={92}
+              onDark
+            />
+            <View style={styles.heroRingStats}>
+              <Text style={[styles.heroRingBig, { fontFamily: font('bold') }]}>
+                {interpolate(t.leadership.hereBig, {
+                  here: activeCounts.attending,
+                  total: activeCounts.enrolled,
+                })}
+              </Text>
+              <Text style={[styles.heroRingSub, { fontFamily: font('medium') }]}>
+                {activeCounts.markedForRate === 0
+                  ? `${formatAttendanceRate(null)} · ${t.leadership.noRegistersYet}`
+                  : interpolate(t.leadership.rateOfMarked, {
+                      rate: formatAttendanceRate(activeCounts.ratePercent),
+                      marked: activeCounts.markedForRate,
+                    })}
+              </Text>
+              <Text style={[styles.heroRingMeta, { fontFamily: font('regular') }]}>
+                {interpolate(t.leadership.registersSent, {
+                  sent: registersSubmitted,
+                  total: sectionsTotal,
+                })}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+      </BookmarkHeader>
+    ) : undefined;
+
   return (
     <Screen
       title={title}
       subtitle={formatSchoolDate(demoDate, language)}
+      heroHeader={heroHeader}
       onOpenProfile={() => setProfileOpen(true)}
       refreshing={loading}
       onRefresh={() => void loadData()}
@@ -249,34 +303,11 @@ export default function LeadershipHomeScreen() {
         <ErrorState message={error} onRetry={() => void loadData()} />
       ) : null}
 
-      {/* TAB 1: OVERVIEW */}
+      {/* TAB 1: OVERVIEW — Bookmark ring hero above, raised Needs Attention card, bar per class/branch, money collected vs due, More */}
       {tab === 'overview' && activeCounts ? (
         <>
-          <View style={styles.heroBlock}>
-            <Text style={[styles.heroNumber, { fontFamily: font('bold') }]}>
-              {interpolate(t.leadership.hereBig, {
-                here: activeCounts.attending,
-                total: activeCounts.enrolled,
-              })}
-            </Text>
-            <Text style={[styles.rateLine, { fontFamily: font('semibold') }]}>
-              {activeCounts.markedForRate === 0
-                ? `${formatAttendanceRate(null)} · ${t.leadership.noRegistersYet}`
-                : interpolate(t.leadership.rateOfMarked, {
-                    rate: formatAttendanceRate(activeCounts.ratePercent),
-                    marked: activeCounts.markedForRate,
-                  })}
-            </Text>
-            <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
-              {interpolate(t.leadership.registersSent, {
-                sent: registersSubmitted,
-                total: sectionsTotal,
-              })}
-            </Text>
-          </View>
-
           {pendingAttentionCount > 0 ? (
-            <SurfaceCard tone="soft">
+            <ActionCard>
               <SectionHeader title={t.leadership.needsAttention} icon="alert-circle-outline" />
               {ops?.people.uncoveredPeriods.length ? (
                 <Pressable onPress={() => setTab('people')}>
@@ -320,25 +351,95 @@ export default function LeadershipHomeScreen() {
                   </Text>
                 </Pressable>
               ) : null}
-            </SurfaceCard>
+            </ActionCard>
           ) : null}
 
-          <View style={styles.rowGap}>
-            <View style={styles.flex}>
-              <SecondaryButton
-                label={t.leadership.calendarSyllabusBtn}
-                icon="calendar-outline"
-                onPress={() => router.push('/tools?initialTab=academics')}
-              />
+          {orgSummary && !isSingleBranch ? (
+            <View style={styles.group}>
+              <SectionHeader title={t.leadership.branchesHeading} />
+              {orgSummary.branches.map((branch, idx) => (
+                <Pressable
+                  key={branch.branchId}
+                  accessibilityRole="button"
+                  onPress={() => router.push(`/leadership/branch/${branch.branchId}`)}
+                  style={({ pressed }) => [
+                    styles.barRow,
+                    idx < orgSummary.branches.length - 1 && styles.rowBorder,
+                    pressed && styles.rowPressed,
+                  ]}
+                >
+                  <View style={styles.betweenRow}>
+                    <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
+                      {branch.branchName}
+                    </Text>
+                    <View style={styles.barRightMeta}>
+                      <Text style={[styles.rowSub, { fontFamily: font('semibold') }]}>
+                        {`${interpolate(t.leadership.hereBig, {
+                          here: branch.counts.attending,
+                          total: branch.counts.enrolled,
+                        })} · ${formatAttendanceRate(branch.counts.ratePercent)}`}
+                      </Text>
+                      <Ionicons name="chevron-forward" size={18} color={COLORS.muted} />
+                    </View>
+                  </View>
+                  <ProgressBarLine percent={branch.counts.ratePercent} />
+                </Pressable>
+              ))}
             </View>
-            <View style={styles.flex}>
-              <SecondaryButton
-                label={t.leadership.importWhatsappSettingsBtn}
-                icon="settings-outline"
-                onPress={() => router.push('/tools?initialTab=admin')}
-              />
+          ) : (
+            <View style={styles.group}>
+              <SectionHeader title={t.leadership.sectionsHeading} />
+              {(branchSummary?.sections ?? singleBranchSections).map((sec, idx, arr) => (
+                <Pressable
+                  key={sec.sectionId}
+                  accessibilityRole="button"
+                  onPress={() => router.push(`/leadership/section/${sec.sectionId}`)}
+                  style={({ pressed }) => [
+                    styles.barRow,
+                    idx < arr.length - 1 && styles.rowBorder,
+                    pressed && styles.rowPressed,
+                  ]}
+                >
+                  <View style={styles.betweenRow}>
+                    <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
+                      {interpolate(t.leadership.sectionTitle, { section: sec.sectionName })}
+                    </Text>
+                    <View style={styles.barRightMeta}>
+                      <Text style={[styles.rowSub, { fontFamily: font('semibold') }]}>
+                        {sec.registerStatus === 'not_submitted'
+                          ? t.teacher.notMarkedYet
+                          : `${interpolate(t.leadership.hereBig, {
+                              here: sec.counts.attending,
+                              total: sec.counts.enrolled,
+                            })} · ${formatAttendanceRate(sec.counts.ratePercent)}`}
+                      </Text>
+                      <Ionicons name="chevron-forward" size={18} color={COLORS.muted} />
+                    </View>
+                  </View>
+                  <ProgressBarLine
+                    percent={sec.registerStatus === 'not_submitted' ? null : sec.counts.ratePercent}
+                  />
+                </Pressable>
+              ))}
             </View>
-          </View>
+          )}
+
+          {/* Money collected against money due */}
+          {ops ? (
+            <View style={styles.group}>
+              <SectionHeader title={t.leadership.moneyOverviewHeading} icon="wallet-outline" />
+              <Pressable onPress={() => setTab('money')}>
+                <MoneyComparisonBar
+                  collected={ops.finance.totalCollected}
+                  outstanding={ops.finance.totalOutstanding}
+                  collectedLabel={t.leadership.feesCollected}
+                  dueLabel={t.leadership.outstandingDue}
+                  collectedValue={formatINR(ops.finance.totalCollected)}
+                  dueValue={formatINR(ops.finance.totalOutstanding)}
+                />
+              </Pressable>
+            </View>
+          ) : null}
 
           <View style={styles.metricsGrid}>
             <StatTile label={t.status.unmarked} value={String(activeCounts.unmarked)} />
@@ -350,63 +451,22 @@ export default function LeadershipHomeScreen() {
             />
           </View>
 
-          {orgSummary && !isSingleBranch ? (
-            <View style={styles.group}>
-              <Text style={[styles.groupHeading, { fontFamily: font('semibold') }]}>
-                {t.leadership.branchesHeading}
-              </Text>
-              {orgSummary.branches.map((branch) => (
-                <Pressable
-                  key={branch.branchId}
-                  accessibilityRole="button"
-                  onPress={() => router.push(`/leadership/branch/${branch.branchId}`)}
-                  style={({ pressed }) => [styles.drillRow, pressed && styles.rowPressed]}
-                >
-                  <View style={styles.drillText}>
-                    <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
-                      {branch.branchName}
-                    </Text>
-                    <Text style={[styles.rowSub, { fontFamily: font('regular') }]}>
-                      {`${interpolate(t.leadership.hereBig, {
-                        here: branch.counts.attending,
-                        total: branch.counts.enrolled,
-                      })} · ${formatAttendanceRate(branch.counts.ratePercent)}`}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={20} color={COLORS.orange} />
-                </Pressable>
-              ))}
+          <View style={styles.group}>
+            <SectionHeader title={t.common.moreHeading} />
+            <View>
+              <DividerRow
+                icon="calendar-outline"
+                title={t.leadership.calendarSyllabusBtn}
+                onPress={() => router.push('/tools?initialTab=academics')}
+              />
+              <DividerRow
+                icon="settings-outline"
+                title={t.leadership.importWhatsappSettingsBtn}
+                onPress={() => router.push('/tools?initialTab=admin')}
+                isLast
+              />
             </View>
-          ) : (
-            <View style={styles.group}>
-              <Text style={[styles.groupHeading, { fontFamily: font('semibold') }]}>
-                {t.leadership.sectionsHeading}
-              </Text>
-              {(branchSummary?.sections ?? singleBranchSections).map((sec) => (
-                <Pressable
-                  key={sec.sectionId}
-                  accessibilityRole="button"
-                  onPress={() => router.push(`/leadership/section/${sec.sectionId}`)}
-                  style={({ pressed }) => [styles.drillRow, pressed && styles.rowPressed]}
-                >
-                  <View style={styles.drillText}>
-                    <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
-                      {interpolate(t.leadership.sectionTitle, { section: sec.sectionName })}
-                    </Text>
-                    <Text style={[styles.rowSub, { fontFamily: font('regular') }]}>
-                      {sec.registerStatus === 'not_submitted'
-                        ? t.teacher.notMarkedYet
-                        : `${interpolate(t.leadership.hereBig, {
-                            here: sec.counts.attending,
-                            total: sec.counts.enrolled,
-                          })} · ${formatAttendanceRate(sec.counts.ratePercent)}`}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={20} color={COLORS.orange} />
-                </Pressable>
-              ))}
-            </View>
-          )}
+          </View>
         </>
       ) : null}
 
@@ -781,5 +841,36 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.label,
     lineHeight: 20,
     color: COLORS.status.absent.text,
+  },
+  heroRingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    paddingTop: SPACING.xs,
+  },
+  heroRingStats: {
+    flex: 1,
+    gap: 4,
+  },
+  heroRingBig: {
+    fontSize: FONT_SIZES.title,
+    color: COLORS.white,
+  },
+  heroRingSub: {
+    fontSize: FONT_SIZES.body,
+    color: 'rgba(255,255,255,0.92)',
+  },
+  heroRingMeta: {
+    fontSize: FONT_SIZES.label,
+    color: 'rgba(255,255,255,0.78)',
+  },
+  barRow: {
+    paddingVertical: SPACING.sm,
+    gap: SPACING.xs,
+  },
+  barRightMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.tiny,
   },
 });

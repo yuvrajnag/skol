@@ -1,9 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { formatSchoolDate } from '@schoolchapter/domain';
+import { formatSchoolDate, formatShortSchoolDate } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
+  ActionCard,
+  BookmarkHeader,
   BottomTabBar,
   COLORS,
+  DividerRow,
   EmptyState,
   ErrorState,
   FONT_SIZES,
@@ -16,7 +19,6 @@ import {
   Screen,
   SecondaryButton,
   SectionHeader,
-  StatTile,
   StatusPill,
   StudentOwnDayResponse,
   SurfaceCard,
@@ -24,7 +26,8 @@ import {
   TagChip,
   createModulesApi,
   formatMarkOutcomeLabel,
-  getStatusColors,
+  triggerLightHaptic,
+  triggerSuccessHaptic,
   useApp,
   useAutoRefresh,
   useI18n,
@@ -94,6 +97,7 @@ export default function StudentHomeScreen() {
 
   const handleToggleHomework = async (lessonPostId: string, done: boolean) => {
     if (!data) return;
+    triggerLightHaptic();
     setSaveError(null);
     try {
       await modApi.toggleHomeworkDone(actor, {
@@ -101,6 +105,7 @@ export default function StudentHomeScreen() {
         studentId: data.student.id,
         done,
       });
+      triggerSuccessHaptic();
       await loadDay();
     } catch (err) {
       setSaveError({
@@ -119,18 +124,34 @@ export default function StudentHomeScreen() {
 
   const hwLessons = hub?.lessons.filter((l) => Boolean(l.homeworkTitle)) ?? [];
   const nextClass = hub?.timetable.find((p) => !p.isBreak);
+  const subtitle = data
+    ? `${data.isSingleBranch ? '' : `${data.branchName} · `}${interpolate(
+        t.common.classWithSection,
+        { section: data.sectionName },
+      )} · ${formatSchoolDate(demoDate, language)}`
+    : formatSchoolDate(demoDate, language);
+
+  const heroHeader =
+    tab === 'today' ? (
+      <BookmarkHeader
+        eyebrow={t.family.studentTodayLabel}
+        subtitle={subtitle}
+        heroText={data ? interpolate(t.family.studentGreeting, { name: firstName }) : undefined}
+        onOpenProfile={() => setProfileOpen(true)}
+      >
+        {data ? (
+          <View style={styles.heroStatusRow}>
+            <StatusPill status={data.attendance.status} />
+          </View>
+        ) : null}
+      </BookmarkHeader>
+    ) : undefined;
 
   return (
     <Screen
       title={data ? interpolate(t.family.studentGreeting, { name: firstName }) : ''}
-      subtitle={
-        data
-          ? `${data.isSingleBranch ? '' : `${data.branchName} · `}${interpolate(
-              t.common.classWithSection,
-              { section: data.sectionName },
-            )} · ${formatSchoolDate(demoDate, language)}`
-          : formatSchoolDate(demoDate, language)
-      }
+      subtitle={subtitle}
+      heroHeader={heroHeader}
       onOpenProfile={() => setProfileOpen(true)}
       refreshing={loading}
       onRefresh={() => void loadDay()}
@@ -149,60 +170,106 @@ export default function StudentHomeScreen() {
       {loading && !data ? <LoadingState /> : null}
       {error && !data ? <ErrorState message={error} onRetry={() => void loadDay()} /> : null}
 
-      {/* TAB 1: TODAY */}
+      {/* TAB 1: TODAY — Bookmark hero "Hi Jai", tonight's homework as large tick rows, then Pack My Bag */}
       {data && tab === 'today' ? (
         <>
-          <View
-            style={[
-              styles.statusCard,
-              { backgroundColor: getStatusColors(data.attendance.status).bg },
-            ]}
-          >
-            <Text style={[styles.label, { fontFamily: font('medium') }]}>
-              {t.family.studentTodayLabel}
-            </Text>
-            <StatusPill status={data.attendance.status} size="large" />
-          </View>
-
           {hub ? (
             <>
-              <View style={styles.statGrid}>
-                <Pressable style={styles.flex} onPress={() => setTab('study')}>
-                  <StatTile
-                    label={t.family.homeworkLabel}
-                    value={String(hwLessons.length)}
-                    hint={t.family.tapToTickDone}
-                    tone="accent"
-                  />
-                </Pressable>
-                <Pressable style={styles.flex} onPress={() => setTab('study')}>
-                  <StatTile
-                    label={t.family.packMyBagLabel}
-                    value={interpolate(t.family.itemsCount, { count: hub.packMyBag.length })}
-                    hint={t.family.forTomorrow}
-                  />
-                </Pressable>
+              <View style={styles.group}>
+                <SectionHeader title={t.family.tonightsHomework} icon="checkbox-outline" />
+                {hwLessons.length === 0 ? (
+                  <EmptyState message={t.teacher.noLessonsYet} kind="book" />
+                ) : (
+                  <ActionCard>
+                    {hwLessons.map((lesson, idx) => {
+                      const isDone = lesson.homeworkStatus === 'self_reported_done';
+                      return (
+                        <Pressable
+                          key={lesson.id}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: isDone }}
+                          onPress={() => void handleToggleHomework(lesson.id, !isDone)}
+                          style={[
+                            styles.tickRow,
+                            idx < hwLessons.length - 1 && styles.rowBorder,
+                          ]}
+                        >
+                          <Ionicons
+                            name={isDone ? 'checkmark-circle' : 'ellipse-outline'}
+                            size={28}
+                            color={isDone ? COLORS.status.present.text : COLORS.orange}
+                          />
+                          <View style={styles.flex}>
+                            <Text
+                              style={[
+                                styles.tickTitle,
+                                {
+                                  fontFamily: font('semibold'),
+                                  textDecorationLine: isDone ? 'line-through' : 'none',
+                                  color: isDone ? COLORS.muted : COLORS.ink,
+                                },
+                              ]}
+                            >
+                              {lesson.homeworkTitle}
+                            </Text>
+                            <Text style={[styles.label, { fontFamily: font('regular') }]}>
+                              {lesson.subject}
+                              {lesson.homeworkDueDate
+                                ? ` · ${interpolate(t.common.dueWithDate, {
+                                    date: formatShortSchoolDate(lesson.homeworkDueDate, language),
+                                  })}`
+                                : ''}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </ActionCard>
+                )}
               </View>
 
-              <View style={styles.statGrid}>
-                <View style={styles.flex}>
-                  <SecondaryButton
-                    label={t.family.calendarBtn}
-                    icon="calendar-outline"
-                    onPress={() =>
-                      router.push(`/hub?studentId=${data.student.id}&initialTab=calendar`)
-                    }
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <SecondaryButton
-                    label={t.family.syllabusNotesBtn}
-                    icon="library-outline"
-                    onPress={() =>
-                      router.push(`/hub?studentId=${data.student.id}&initialTab=syllabus`)
-                    }
-                  />
-                </View>
+              <View style={styles.group}>
+                <SectionHeader title={t.family.packMyBagTitle} icon="bag-handle-outline" />
+                {hub.packMyBag.length === 0 ? (
+                  <EmptyState message={t.family.nothingExtraToPack} kind="bag" />
+                ) : (
+                  <View>
+                    {hub.packMyBag.map((item, idx) => {
+                      const packed = Boolean(checkedBag[item]);
+                      return (
+                        <Pressable
+                          key={item}
+                          onPress={() => {
+                            triggerLightHaptic();
+                            setCheckedBag((prev) => ({ ...prev, [item]: !prev[item] }));
+                          }}
+                          style={[
+                            styles.bagRow,
+                            idx < hub.packMyBag.length - 1 && styles.rowBorder,
+                          ]}
+                        >
+                          <Ionicons
+                            name={packed ? 'checkbox' : 'square-outline'}
+                            size={24}
+                            color={packed ? COLORS.status.present.text : COLORS.orange}
+                          />
+                          <Text
+                            style={[
+                              styles.body,
+                              {
+                                fontFamily: font('medium'),
+                                textDecorationLine: packed ? 'line-through' : 'none',
+                                color: packed ? COLORS.muted : COLORS.ink,
+                              },
+                            ]}
+                          >
+                            {item}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
 
               {nextClass ? (
@@ -222,6 +289,27 @@ export default function StudentHomeScreen() {
                   </Text>
                 </SurfaceCard>
               ) : null}
+
+              <View style={styles.group}>
+                <SectionHeader title={t.common.moreHeading} />
+                <View>
+                  <DividerRow
+                    icon="calendar-outline"
+                    title={t.family.calendarBtn}
+                    onPress={() =>
+                      router.push(`/hub?studentId=${data.student.id}&initialTab=calendar`)
+                    }
+                  />
+                  <DividerRow
+                    icon="library-outline"
+                    title={t.family.syllabusNotesBtn}
+                    onPress={() =>
+                      router.push(`/hub?studentId=${data.student.id}&initialTab=syllabus`)
+                    }
+                    isLast
+                  />
+                </View>
+              </View>
             </>
           ) : null}
         </>
@@ -243,7 +331,7 @@ export default function StudentHomeScreen() {
           <View style={styles.group}>
             <SectionHeader title={t.family.todayLessonsHomework} icon="book-outline" />
             {!hub || hub.lessons.length === 0 ? (
-              <EmptyState message={t.teacher.noLessonsYet} />
+              <EmptyState message={t.teacher.noLessonsYet} kind="book" />
             ) : (
               hub.lessons.map((lesson) => {
                 const isDone = lesson.homeworkStatus === 'self_reported_done';
@@ -287,49 +375,6 @@ export default function StudentHomeScreen() {
               })
             )}
           </View>
-
-          <View style={styles.group}>
-            <SectionHeader title={t.family.packMyBagTitle} icon="bag-handle-outline" />
-            {!hub || hub.packMyBag.length === 0 ? (
-              <EmptyState message={t.family.nothingExtraToPack} />
-            ) : (
-              <SurfaceCard>
-                {hub.packMyBag.map((item, idx) => {
-                  const packed = Boolean(checkedBag[item]);
-                  return (
-                    <Pressable
-                      key={item}
-                      onPress={() =>
-                        setCheckedBag((prev) => ({ ...prev, [item]: !prev[item] }))
-                      }
-                      style={[
-                        styles.bagRow,
-                        idx < hub.packMyBag.length - 1 && styles.rowBorder,
-                      ]}
-                    >
-                      <Ionicons
-                        name={packed ? 'checkbox' : 'square-outline'}
-                        size={22}
-                        color={packed ? COLORS.status.present.text : COLORS.orange}
-                      />
-                      <Text
-                        style={[
-                          styles.body,
-                          {
-                            fontFamily: font('medium'),
-                            textDecorationLine: packed ? 'line-through' : 'none',
-                            color: packed ? COLORS.muted : COLORS.ink,
-                          },
-                        ]}
-                      >
-                        {item}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </SurfaceCard>
-            )}
-          </View>
         </>
       ) : null}
 
@@ -338,7 +383,7 @@ export default function StudentHomeScreen() {
         <View style={styles.group}>
           <SectionHeader title={t.teacher.todayTimetable} icon="time-outline" />
           {!hub || hub.timetable.length === 0 ? (
-            <EmptyState message={t.family.noPeriodsToday} />
+            <EmptyState message={t.family.noPeriodsToday} kind="calendar" />
           ) : (
             hub.timetable.map((p) => (
               <SurfaceCard key={p.id} tone={p.isBreak ? 'soft' : 'white'}>
@@ -368,7 +413,7 @@ export default function StudentHomeScreen() {
         <View style={styles.group}>
           <SectionHeader title={t.family.myResultsHeading} icon="ribbon-outline" />
           {!hub || hub.publishedResults.length === 0 ? (
-            <EmptyState message={t.family.noResultsYet} />
+            <EmptyState message={t.family.noResultsYet} kind="award" />
           ) : (
             hub.publishedResults.map((mark) => (
               <SurfaceCard key={mark.id}>
@@ -408,7 +453,10 @@ export default function StudentHomeScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  statGrid: { flexDirection: 'row', gap: LAYOUT.insideGap },
+  heroStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   betweenRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -416,11 +464,6 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   group: { gap: LAYOUT.insideGap },
-  statusCard: {
-    padding: LAYOUT.screenPadding,
-    borderRadius: LAYOUT.cardRadius,
-    gap: SPACING.sm,
-  },
   label: { fontSize: FONT_SIZES.label, color: COLORS.muted },
   heading: { fontSize: FONT_SIZES.heading, color: COLORS.ink },
   body: { fontSize: FONT_SIZES.body, lineHeight: 24, color: COLORS.ink },
@@ -433,8 +476,19 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.orangeSoft,
   },
   hwTitle: { fontSize: FONT_SIZES.body, color: COLORS.orangeAction },
+  tickRow: {
+    minHeight: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingVertical: SPACING.xs,
+  },
+  tickTitle: {
+    fontSize: FONT_SIZES.body,
+    lineHeight: 22,
+  },
   bagRow: {
-    minHeight: LAYOUT.minTouchTarget,
+    minHeight: 54,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,

@@ -17,6 +17,7 @@ import {
   clearPendingSubmission,
   loadLocalDraft,
   savePendingSubmission,
+  triggerSuccessHaptic,
   useApp,
   useI18n,
 } from '@schoolchapter/ui';
@@ -136,6 +137,7 @@ export default function TeacherCheckScreen() {
       });
       await clearLocalDraft(sectionId, demoDate);
       await clearPendingSubmission(sectionId, demoDate);
+      triggerSuccessHaptic();
       triggerRefresh();
       router.replace({
         pathname: `/teacher/register/${sectionId}/done`,

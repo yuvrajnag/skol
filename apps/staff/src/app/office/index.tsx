@@ -7,6 +7,8 @@ import {
 } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
+  ActionCard,
+  BookmarkHeader,
   BottomSheet,
   BottomTabBar,
   COLORS,
@@ -32,6 +34,7 @@ import {
   TagChip,
   createModulesApi,
   formatPaymentModeLabel,
+  triggerSuccessHaptic,
   useApp,
   useAutoRefresh,
   useI18n,
@@ -136,6 +139,7 @@ export default function OfficeHomeScreen() {
       });
       setPayFeeId(null);
       setPayRef('');
+      triggerSuccessHaptic();
       setFeedback(interpolate(t.office.paymentRecordedFeedback, { amount: formatINR(amt) }));
       await loadData();
     } catch (err) {
@@ -161,6 +165,7 @@ export default function OfficeHomeScreen() {
       setAnnOpen(false);
       setAnnTitle('');
       setAnnBody('');
+      triggerSuccessHaptic();
       setFeedback(t.office.announcementPublishedFeedback);
       await loadData();
     } catch (err) {
@@ -177,6 +182,7 @@ export default function OfficeHomeScreen() {
     setSaveError(null);
     try {
       await modApi.reviewStudentLeave(actor, id, approve);
+      triggerSuccessHaptic();
       setFeedback(approve ? t.office.studentLeaveApproved : t.office.studentLeaveDeclined);
       await loadData();
     } catch (err) {
@@ -210,6 +216,25 @@ export default function OfficeHomeScreen() {
     { key: 'notices', label: t.tabs.notices, icon: 'megaphone-outline', activeIcon: 'megaphone' },
   ];
 
+  const subtitleText = `${branchName ? `${branchName} · ` : ''}${formatSchoolDate(
+    demoDate,
+    language,
+  )}`;
+
+  const heroHeader =
+    tab === 'tocall' ? (
+      <BookmarkHeader
+        eyebrow={t.office.title}
+        subtitle={subtitleText}
+        heroText={
+          openItems.length > 0
+            ? interpolate(t.office.waitingCountHero, { count: openItems.length })
+            : t.office.allCaughtUpHero
+        }
+        onOpenProfile={() => setProfileOpen(true)}
+      />
+    ) : undefined;
+
   return (
     <Screen
       title={
@@ -221,7 +246,8 @@ export default function OfficeHomeScreen() {
               ? t.tabs.students
               : t.tabs.notices
       }
-      subtitle={`${branchName ? `${branchName} · ` : ''}${formatSchoolDate(demoDate, language)}`}
+      subtitle={subtitleText}
+      heroHeader={heroHeader}
       onOpenProfile={() => setProfileOpen(true)}
       refreshing={loading}
       onRefresh={() => void loadData()}
@@ -254,38 +280,48 @@ export default function OfficeHomeScreen() {
       {tab === 'tocall' ? (
         <>
           {!loading && !error && openItems.length === 0 ? (
-            <EmptyState message={t.office.empty} />
+            <EmptyState message={t.office.empty} kind="phone" />
           ) : null}
 
           {openItems.length > 0 ? (
             <View style={styles.list}>
-              {openItems.map((item) => (
-                <Pressable
-                  key={item.id}
-                  accessibilityRole="button"
-                  onPress={() => router.push(`/office/follow-up/${item.id}`)}
-                  style={({ pressed }) => [styles.rowCard, pressed && styles.rowPressed]}
-                >
-                  <View style={styles.rowText}>
-                    <Text style={[styles.childName, { fontFamily: font('semibold') }]}>
-                      {item.studentName ?? t.office.incompleteRegisterLabel}
-                    </Text>
-                    <Text style={[styles.meta, { fontFamily: font('regular') }]}>
-                      {interpolate(t.common.classWithSection, { section: item.sectionName })}
-                      {item.guardianName ? ` · ${item.guardianName}` : ''}
-                    </Text>
-                    <Text style={[styles.asked, { fontFamily: font('medium') }]}>
-                      {describeItem(item)}
-                    </Text>
-                    {item.callOutcome ? (
-                      <Text style={[styles.outcomeNote, { fontFamily: font('regular') }]}>
-                        {item.callOutcome}
+              {openItems.map((item, idx) => {
+                const rowContent = (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push(`/office/follow-up/${item.id}`)}
+                    style={({ pressed }) => [
+                      idx === 0 ? styles.firstCallInner : styles.rowCard,
+                      pressed && styles.rowPressed,
+                    ]}
+                  >
+                    <View style={styles.rowText}>
+                      <Text style={[styles.childName, { fontFamily: font('semibold') }]}>
+                        {item.studentName ?? t.office.incompleteRegisterLabel}
                       </Text>
-                    ) : null}
-                  </View>
-                  <Ionicons name="chevron-forward" size={20} color={COLORS.orange} />
-                </Pressable>
-              ))}
+                      <Text style={[styles.meta, { fontFamily: font('regular') }]}>
+                        {interpolate(t.common.classWithSection, { section: item.sectionName })}
+                        {item.guardianName ? ` · ${item.guardianName}` : ''}
+                      </Text>
+                      <Text style={[styles.asked, { fontFamily: font('medium') }]}>
+                        {describeItem(item)}
+                      </Text>
+                      {item.callOutcome ? (
+                        <Text style={[styles.outcomeNote, { fontFamily: font('regular') }]}>
+                          {item.callOutcome}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Ionicons name="chevron-forward" size={20} color={COLORS.orange} />
+                  </Pressable>
+                );
+
+                return idx === 0 ? (
+                  <ActionCard key={item.id}>{rowContent}</ActionCard>
+                ) : (
+                  <View key={item.id}>{rowContent}</View>
+                );
+              })}
             </View>
           ) : null}
 
@@ -582,13 +618,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,
-    padding: SPACING.md,
-    borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
+    paddingVertical: SPACING.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.line,
     backgroundColor: COLORS.white,
   },
-  rowPressed: { backgroundColor: COLORS.orangeSoft, borderColor: COLORS.orange },
+  firstCallInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  rowPressed: { backgroundColor: COLORS.orangeSoft, borderRadius: LAYOUT.cardRadius },
   rowText: { flex: 1, gap: SPACING.tiny },
   childName: { fontSize: FONT_SIZES.heading, color: COLORS.ink },
   heading: { fontSize: FONT_SIZES.heading, color: COLORS.ink },

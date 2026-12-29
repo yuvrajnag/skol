@@ -19,6 +19,7 @@ import { COLORS, FONT_SIZES, LAYOUT, SPACING } from '../tokens';
 export function Screen({
   title,
   subtitle,
+  heroHeader,
   onBack,
   onOpenProfile,
   refreshing = false,
@@ -31,6 +32,7 @@ export function Screen({
 }: {
   title?: string;
   subtitle?: string;
+  heroHeader?: React.ReactNode;
   onBack?: () => void;
   onOpenProfile?: () => void;
   refreshing?: boolean;
@@ -44,7 +46,7 @@ export function Screen({
   const { font, t } = useI18n();
 
   const header =
-    title || onBack || onOpenProfile ? (
+    !heroHeader && (title || onBack || onOpenProfile) ? (
       <View style={styles.topBar}>
         <View style={styles.leftRow}>
           {onBack ? (
@@ -95,13 +97,16 @@ export function Screen({
     ) : null;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+    <SafeAreaView
+      style={[styles.safeArea, heroHeader ? styles.safeAreaHero : null]}
+      edges={['top', 'bottom']}
+    >
       {header}
       {offlineBanner}
       {scroll ? (
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={heroHeader ? styles.scrollContentHero : styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -114,7 +119,8 @@ export function Screen({
             ) : undefined
           }
         >
-          {children}
+          {heroHeader}
+          {heroHeader ? <View style={styles.heroBody}>{children}</View> : children}
         </ScrollView>
       ) : (
         <View style={[styles.flex, styles.nonScrollContent]}>{children}</View>
@@ -130,8 +136,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.white,
   },
+  safeAreaHero: {
+    backgroundColor: COLORS.orangeHeaderStart,
+  },
   flex: {
     flex: 1,
+    backgroundColor: COLORS.white,
   },
   topBar: {
     flexDirection: 'row',
@@ -198,6 +208,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: LAYOUT.screenPadding,
     paddingTop: SPACING.md,
     paddingBottom: LAYOUT.groupGap,
+    gap: LAYOUT.groupGap,
+  },
+  scrollContentHero: {
+    paddingBottom: LAYOUT.groupGap,
+    backgroundColor: COLORS.white,
+  },
+  heroBody: {
+    paddingHorizontal: LAYOUT.screenPadding,
+    paddingTop: SPACING.sm,
     gap: LAYOUT.groupGap,
   },
   nonScrollContent: {
