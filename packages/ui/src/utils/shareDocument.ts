@@ -23,6 +23,18 @@ export async function shareOrDownloadTextDocument(
   });
 }
 
+export function printOrOpenHtmlDocument(htmlContent: string): void {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const win = window.open('', '_blank', 'width=720,height=900');
+    if (win) {
+      win.document.write(htmlContent);
+      win.document.close();
+      win.focus();
+      win.print();
+    }
+  }
+}
+
 export function encodeTextToBase64(input: string): string {
   if (typeof btoa === 'function') {
     const bytes = encodeURIComponent(input).replace(/%([0-9A-F]{2})/g, (_, hex: string) =>

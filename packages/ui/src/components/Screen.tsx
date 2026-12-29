@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useI18n } from '../i18n';
@@ -44,6 +45,8 @@ export function Screen({
   children: React.ReactNode;
 }) {
   const { font, t } = useI18n();
+  const { width } = useWindowDimensions();
+  const isDesktop = width >= 960;
 
   const header =
     !heroHeader && (title || onBack || onOpenProfile) ? (
@@ -96,17 +99,17 @@ export function Screen({
       </View>
     ) : null;
 
-  return (
-    <SafeAreaView
-      style={[styles.safeArea, heroHeader ? styles.safeAreaHero : null]}
-      edges={['top', 'bottom']}
-    >
+  const mainColumn = (
+    <View style={styles.mainColumn}>
       {header}
       {offlineBanner}
       {scroll ? (
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={heroHeader ? styles.scrollContentHero : styles.scrollContent}
+          contentContainerStyle={[
+            heroHeader ? styles.scrollContentHero : styles.scrollContent,
+            isDesktop && styles.desktopContentContainer,
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -123,10 +126,30 @@ export function Screen({
           {heroHeader ? <View style={styles.heroBody}>{children}</View> : children}
         </ScrollView>
       ) : (
-        <View style={[styles.flex, styles.nonScrollContent]}>{children}</View>
+        <View style={[styles.flex, styles.nonScrollContent, isDesktop && styles.desktopContentContainer]}>
+          {children}
+        </View>
       )}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
-      {bottomTabs}
+    </View>
+  );
+
+  return (
+    <SafeAreaView
+      style={[styles.safeArea, heroHeader && !isDesktop ? styles.safeAreaHero : null]}
+      edges={['top', 'bottom']}
+    >
+      {isDesktop && bottomTabs ? (
+        <View style={styles.desktopShell}>
+          <View style={styles.desktopRail}>{bottomTabs}</View>
+          {mainColumn}
+        </View>
+      ) : (
+        <>
+          {mainColumn}
+          {bottomTabs}
+        </>
+      )}
     </SafeAreaView>
   );
 }
@@ -232,5 +255,27 @@ const styles = StyleSheet.create({
     borderTopColor: COLORS.line,
     backgroundColor: COLORS.white,
     gap: SPACING.xs,
+  },
+  desktopShell: {
+    flex: 1,
+    flexDirection: 'row',
+    backgroundColor: COLORS.white,
+  },
+  desktopRail: {
+    width: 236,
+    borderRightWidth: 1,
+    borderRightColor: COLORS.line,
+    backgroundColor: COLORS.white,
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.sm,
+  },
+  mainColumn: {
+    flex: 1,
+    backgroundColor: COLORS.white,
+  },
+  desktopContentContainer: {
+    width: '100%',
+    maxWidth: 1080,
+    alignSelf: 'center',
   },
 });

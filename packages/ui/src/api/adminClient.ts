@@ -136,9 +136,10 @@ export function createAdminApi(api: SchoolChapterApiClient) {
     createStaff: (payload: {
       fullName: string;
       mobileNumber: string;
-      role: 'teacher' | 'office' | 'principal' | 'owner';
+      role: 'teacher' | 'office' | 'principal' | 'owner' | 'support';
       branchId?: string;
       designation?: string;
+      department?: 'teaching' | 'office' | 'leadership' | 'support';
     }) => call<{ personId: string }>('/setup/staff', { method: 'POST', body: payload }),
     editStaff: (personId: string, payload: { fullName?: string; active?: boolean }) =>
       call<{ ok: boolean }>(`/setup/staff/${encodeURIComponent(personId)}`, {
@@ -148,7 +149,7 @@ export function createAdminApi(api: SchoolChapterApiClient) {
     createStaffInvite: (payload: {
       fullName: string;
       mobileNumber: string;
-      role: 'teacher' | 'office' | 'principal' | 'owner';
+      role: 'teacher' | 'office' | 'principal' | 'owner' | 'support';
       branchId?: string;
     }) =>
       call<{ invitation: { id: string; inviteCode: string; mobileNumber: string } }>(
@@ -247,12 +248,110 @@ export function createAdminApi(api: SchoolChapterApiClient) {
         }`,
       ),
     downloadReceipt: (receiptId: string) =>
-      call<{ fileName: string; mimeType: string; textContent: string }>(
+      call<{ fileName: string; mimeType: string; textContent: string; htmlContent?: string }>(
         `/family/receipts/${encodeURIComponent(receiptId)}/download`,
       ),
     downloadReportCard: (studentId: string) =>
-      call<{ fileName: string; mimeType: string; textContent: string; publishedCount: number }>(
-        `/family/students/${encodeURIComponent(studentId)}/report-card/download`,
+      call<{
+        fileName: string;
+        mimeType: string;
+        textContent: string;
+        htmlContent?: string;
+        publishedCount: number;
+      }>(`/family/students/${encodeURIComponent(studentId)}/report-card/download`),
+
+    getEmployee360: (personId: string, date: SchoolDate) =>
+      call<{
+        employee: {
+          personId: string;
+          fullName: string;
+          role: string;
+          branchName: string;
+          staffCode: string;
+          department: string;
+          designation: string;
+          shiftLabel: string;
+          joiningDate: SchoolDate;
+          status: string;
+          assignedClasses: string[];
+          paidDaysRemaining: number;
+        };
+        timetable: Array<{
+          id: string;
+          sectionName: string;
+          startTime: string;
+          endTime: string;
+          subject: string;
+          room?: string;
+        }>;
+        attendance: Array<{
+          id: string;
+          date: SchoolDate;
+          checkInAt?: string;
+          checkOutAt?: string;
+          status: string;
+        }>;
+        leaves: Array<{
+          id: string;
+          date: SchoolDate;
+          leaveType: string;
+          reason: string;
+          status: string;
+        }>;
+        payslips: Array<{
+          id: string;
+          periodLabel: string;
+          netPay: number;
+          approvalStatus: string;
+          paymentStatus: string;
+        }>;
+      }>(`/leadership/employees/${encodeURIComponent(personId)}?date=${encodeURIComponent(date)}`),
+
+    getEmployeeMyDay: (date: SchoolDate) =>
+      call<{
+        date: SchoolDate;
+        employee: {
+          personId: string;
+          fullName: string;
+          branchName: string;
+          designation: string;
+          department: string;
+          shiftLabel: string;
+          paidDaysRemaining: number;
+        };
+        attendance: {
+          id: string;
+          date: SchoolDate;
+          checkInAt?: string;
+          checkOutAt?: string;
+          status: string;
+        } | null;
+        leaves: Array<{
+          id: string;
+          date: SchoolDate;
+          leaveType: string;
+          reason: string;
+          status: string;
+        }>;
+        payslips: Array<{
+          id: string;
+          periodLabel: string;
+          netPay: number;
+          approvalStatus: string;
+          paymentStatus: string;
+        }>;
+      }>(`/employee/my-day?date=${encodeURIComponent(date)}`),
+
+    reverseFeeReceipt: (receiptId: string, reason: string) =>
+      call<{ ok: boolean; receiptId: string; reopenedAmount: number }>(
+        `/staff/fees/receipts/${encodeURIComponent(receiptId)}/reverse`,
+        { method: 'POST', body: { reason } },
+      ),
+
+    executeYearRollover: (nextAcademicYearLabel: string) =>
+      call<{ ok: boolean; newAcademicYearLabel: string; promotedCount: number }>(
+        '/extended/rollover/execute',
+        { method: 'POST', body: { nextAcademicYearLabel } },
       ),
   };
 }

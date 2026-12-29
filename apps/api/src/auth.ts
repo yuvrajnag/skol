@@ -58,7 +58,7 @@ export interface StaffInvitationRecord {
   branchId?: string;
   fullName: string;
   mobileNumber: string;
-  role: 'teacher' | 'office' | 'principal' | 'owner';
+  role: 'teacher' | 'office' | 'principal' | 'owner' | 'support';
   inviteCode: string;
   invitedByPersonId: string;
   createdAt: string;
@@ -380,6 +380,9 @@ export function buildSessionProfile(
     subtitle = `Principal · ${branch?.name ?? ''}`.trim();
   } else if (sess.role === 'owner') {
     subtitle = 'Owner · All branches';
+  } else if (sess.role === 'support') {
+    const branch = ds.branches.find((b) => b.id === sess.branchId);
+    subtitle = `Staff · ${branch?.name ?? ''}`.trim();
   } else if (sess.role === 'guardian') {
     const link = ds.guardianLinks.find((l) => l.guardianPersonId === sess.personId && l.active);
     const student = ds.students.find((s) => s.id === link?.studentId);

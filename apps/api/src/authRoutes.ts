@@ -73,7 +73,7 @@ const ChangePasswordBody = z.object({
 const StaffInviteCreateBody = z.object({
   fullName: z.string().trim().min(2),
   mobileNumber: z.string().trim().min(8),
-  role: z.enum(['teacher', 'office', 'principal', 'owner']),
+  role: z.enum(['teacher', 'office', 'principal', 'owner', 'support']),
   branchId: z.string().min(1).optional(),
 });
 
@@ -84,6 +84,23 @@ const DeletionRequestBody = z.object({
 const PushTokenBody = z.object({
   token: z.string().trim().min(6),
   platform: z.enum(['android', 'ios', 'web']).default('android'),
+});
+
+const RegisterSchoolBody = z.object({
+  schoolName: z.string().trim().min(2),
+  schoolCode: z.string().trim().min(2).max(20).optional(),
+  branchName: z.string().trim().min(2),
+  city: z.string().trim().min(2),
+  state: z.string().trim().default('Telangana'),
+  ownerName: z.string().trim().min(2),
+  mobileNumber: z.string().trim().min(8),
+  password: z.string().min(8),
+  deviceId: z.string().trim().min(2).default('owner-device'),
+});
+
+const SwitchContextBody = z.object({
+  targetContext: WorkspaceContextSchema,
+  deviceId: z.string().trim().min(2).default('mobile-device'),
 });
 
 export async function handlePublicAuthRoute(args: {
@@ -658,6 +675,155 @@ export async function handlePublicAuthRoute(args: {
     };
   }
 
+  // 5. Self-Service "Register a School" Wizard (BRIEF.md §2 & §3)
+  if (method === 'POST' && pathname === '/auth/register-school') {
+    const body = RegisterSchoolBody.parse(await readBody());
+    const mobile = normalizeMobile(body.mobileNumber);
+    const derivedCode =
+      (body.schoolName.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() || 'SCHOOL') +
+      crypto.randomInt(10, 99);
+    const code = (body.schoolCode?.trim() || derivedCode).toUpperCase();
+    if (
+      code === auth.schoolCode.toUpperCase() ||
+      ds.organisations.some((o) => o.name.toLowerCase() === body.schoolName.toLowerCase())
+    ) {
+      return {
+        handled: true,
+        status: 409,
+        payload: { error: 'A school with this name or school code is already registered.' },
+      };
+    }
+
+    const orgId = `org_${crypto.randomBytes(4).toString('hex')}`;
+    const branchId = `branch_${crypto.randomBytes(4).toString('hex')}`;
+    const ayId = `ay_${crypto.randomBytes(4).toString('hex')}`;
+    const gradeId = `grade_${crypto.randomBytes(4).toString('hex')}`;
+    const secId = `sec_${crypto.randomBytes(4).toString('hex')}`;
+    const ownerPersonId = `person_own_${crypto.randomBytes(4).toString('hex')}`;
+    const branchCode = body.branchName.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() || 'MAIN';
+
+    const nextDataset = {
+      ...ds,
+      organisations: [
+        ...ds.organisations,
+        {
+          id: orgId,
+          name: body.schoolName,
+          displayName: body.schoolName,
+          defaultLanguage: 'en' as const,
+          timezone: 'Asia/Kolkata' as const,
+          currency: 'INR' as const,
+          createdAt: now,
+        },
+      ],
+      branches: [
+        ...ds.branches,
+        {
+          id: branchId,
+          organisationId: orgId,
+          name: body.branchName,
+          code: branchCode,
+          city: body.city,
+          state: body.state,
+          active: true,
+        },
+      ],
+      academicYears: [
+        ...ds.academicYears,
+        {
+          id: ayId,
+          organisationId: orgId,
+          branchId,
+          label: '2027-28',
+          startDate: '2027-06-01' as const,
+          endDate: '2028-04-15' as const,
+          isCurrent: true,
+        },
+      ],
+      grades: [
+        ...ds.grades,
+        {
+          id: gradeId,
+          organisationId: orgId,
+          branchId,
+          name: 'Grade 1',
+          code: '1',
+          sortOrder: 1,
+        },
+      ],
+      sections: [
+        ...ds.sections,
+        {
+          id: secId,
+          organisationId: orgId,
+          branchId,
+          academicYearId: ayId,
+          gradeId,
+          name: '1A',
+          sectionLabel: 'A',
+        },
+      ],
+      people: [
+        ...ds.people,
+        {
+          id: ownerPersonId,
+          organisationId: orgId,
+          fullName: body.ownerName,
+          preferredLanguage: 'en' as const,
+          active: true,
+        },
+      ],
+      roleGrants: [
+        ...ds.roleGrants,
+        {
+          id: `rg_${ownerPersonId}`,
+          organisationId: orgId,
+          personId: ownerPersonId,
+          role: 'owner' as const,
+          context: 'staff' as const,
+          active: true,
+          grantedAt: now,
+        },
+      ],
+    };
+
+    const nextCreds = [
+      ...auth.credentials,
+      {
+        personId: ownerPersonId,
+        mobileNumber: mobile,
+        passwordHash: hashPassword(body.password),
+        mustChangePassword: false,
+        failedAttempts: 0,
+        trustedDeviceIds: [body.deviceId],
+      },
+    ];
+
+    const issued = issueSession({
+      auth: { ...auth, credentials: nextCreds },
+      organisationId: orgId,
+      personId: ownerPersonId,
+      role: 'owner',
+      context: 'staff',
+      deviceId: body.deviceId,
+      nowIso: now,
+    });
+
+    await store.commitPatch({ dataset: nextDataset, auth: issued.auth });
+    const profile = buildSessionProfile(nextDataset, issued.auth, issued.session);
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        organisationId: orgId,
+        branchId,
+        schoolCode: code,
+        token: issued.token,
+        session: profile,
+      },
+    };
+  }
+
   return { handled: false };
 }
 
@@ -677,10 +843,55 @@ export async function handleAuthenticatedAuthRoute(args: {
   if (method === 'GET' && pathname === '/auth/me') {
     const sess = auth.sessions.find((s) => s.id === sessionId);
     if (!sess) return { handled: true, status: 401, payload: { error: 'Session expired' } };
+    const availableContexts = Array.from(
+      new Set(
+        ds.roleGrants
+          .filter((g) => g.personId === actor.personId && g.active)
+          .map((g) => g.context),
+      ),
+    );
     return {
       handled: true,
       status: 200,
-      payload: { session: buildSessionProfile(ds, auth, sess) },
+      payload: {
+        session: buildSessionProfile(ds, auth, sess),
+        availableContexts,
+      },
+    };
+  }
+
+  // Multi-context workspace switch (e.g. teacher/office who is also a parent; BRIEF.md §2)
+  if (method === 'POST' && pathname === '/auth/switch-context') {
+    const body = SwitchContextBody.parse(await readBody());
+    const targetGrant = ds.roleGrants.find(
+      (g) =>
+        g.personId === actor.personId &&
+        g.organisationId === actor.organisationId &&
+        g.context === body.targetContext &&
+        g.active,
+    );
+    if (!targetGrant) {
+      throw new AccessDeniedError('You do not have an active role in the requested workspace.');
+    }
+    const issued = issueSession({
+      auth,
+      organisationId: targetGrant.organisationId,
+      personId: targetGrant.personId,
+      role: targetGrant.role,
+      context: targetGrant.context,
+      branchId: targetGrant.branchId,
+      deviceId: body.deviceId,
+      nowIso: now,
+    });
+    await store.updateAuth(issued.auth);
+    const profile = buildSessionProfile(ds, issued.auth, issued.session);
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        token: issued.token,
+        session: profile,
+      },
     };
   }
 

@@ -50,11 +50,19 @@ const LinkParentBody = z.object({
 const CreateStaffBody = z.object({
   fullName: z.string().trim().min(2),
   mobileNumber: z.string().trim().min(8),
-  role: z.enum(['teacher', 'office', 'principal', 'owner']),
+  role: z.enum(['teacher', 'office', 'principal', 'owner', 'support']),
   branchId: z.string().min(1).optional(),
   designation: z.string().trim().default('Teacher'),
   department: z.enum(['teaching', 'office', 'leadership', 'support']).default('teaching'),
   password: z.string().min(8).default('Staff@2027'),
+});
+
+const ReverseReceiptBody = z.object({
+  reason: z.string().trim().min(3).max(400),
+});
+
+const ExecuteRolloverBody = z.object({
+  nextAcademicYearLabel: z.string().trim().min(4).max(20),
 });
 
 const EditStaffBody = z.object({
@@ -158,10 +166,11 @@ export async function handlePartDRoute(args: {
     assertOfficeOrLeader(actor);
     const branchScope = actor.activeRole === 'owner' ? null : actor.activeBranchId ?? null;
     const inScope = (branchId?: string) => !branchScope || !branchId || branchId === branchScope;
+    const inOrg = (orgId?: string) => !orgId || orgId === actor.organisationId;
 
-    const branches = ds.branches.filter((b) => inScope(b.id));
+    const branches = ds.branches.filter((b) => inOrg(b.organisationId) && inScope(b.id));
     const sections = ds.sections
-      .filter((s) => inScope(s.branchId))
+      .filter((s) => inOrg(s.organisationId) && inScope(s.branchId))
       .map((sec) => {
         const ta = ds.teachingAssignments.find((t) => t.sectionId === sec.id && t.active);
         const teacher = ta ? ds.people.find((p) => p.id === ta.personId) : undefined;
@@ -173,40 +182,43 @@ export async function handlePartDRoute(args: {
         };
       });
 
-    const students = ds.students.map((st) => {
-      const enr =
-        ds.enrolments.find((e) => e.studentId === st.id && e.status === 'active') ??
-        ds.enrolments.find((e) => e.studentId === st.id);
-      const sec = enr ? ds.sections.find((s) => s.id === enr.sectionId) : undefined;
-      const links = ds.guardianLinks
-        .filter((l) => l.studentId === st.id && l.active)
-        .map((l) => {
-          const gp = ds.people.find((p) => p.id === l.guardianPersonId);
-          const cred = auth.credentials.find((c) => c.personId === l.guardianPersonId);
-          return {
-            personId: l.guardianPersonId,
-            fullName: gp?.fullName ?? 'Parent',
-            mobileNumber: cred?.mobileNumber,
-            relationship: l.relationship,
-            verified: l.verified,
-          };
-        });
-      return {
-        id: st.id,
-        admissionId: st.admissionId,
-        fullName: st.fullName,
-        preferredName: st.preferredName,
-        active: st.active,
-        branchId: enr?.branchId,
-        sectionId: enr?.sectionId,
-        sectionName: sec?.name ?? '',
-        rollNumber: enr?.rollNumber ?? '',
-        guardians: links,
-      };
-    }).filter((st) => inScope(st.branchId));
+    const students = ds.students
+      .filter((st) => inOrg(st.organisationId))
+      .map((st) => {
+        const enr =
+          ds.enrolments.find((e) => e.studentId === st.id && e.status === 'active') ??
+          ds.enrolments.find((e) => e.studentId === st.id);
+        const sec = enr ? ds.sections.find((s) => s.id === enr.sectionId) : undefined;
+        const links = ds.guardianLinks
+          .filter((l) => l.studentId === st.id && l.active)
+          .map((l) => {
+            const gp = ds.people.find((p) => p.id === l.guardianPersonId);
+            const cred = auth.credentials.find((c) => c.personId === l.guardianPersonId);
+            return {
+              personId: l.guardianPersonId,
+              fullName: gp?.fullName ?? 'Parent',
+              mobileNumber: cred?.mobileNumber,
+              relationship: l.relationship,
+              verified: l.verified,
+            };
+          });
+        return {
+          id: st.id,
+          admissionId: st.admissionId,
+          fullName: st.fullName,
+          preferredName: st.preferredName,
+          active: st.active,
+          branchId: enr?.branchId,
+          sectionId: enr?.sectionId,
+          sectionName: sec?.name ?? '',
+          rollNumber: enr?.rollNumber ?? '',
+          guardians: links,
+        };
+      })
+      .filter((st) => inScope(st.branchId));
 
     const staff = ds.roleGrants
-      .filter((rg) => rg.context === 'staff' && inScope(rg.branchId))
+      .filter((rg) => rg.context === 'staff' && inOrg(rg.organisationId) && inScope(rg.branchId))
       .map((rg) => {
         const person = ds.people.find((p) => p.id === rg.personId);
         const cred = auth.credentials.find((c) => c.personId === rg.personId);
@@ -1197,6 +1209,8 @@ export async function handlePartDRoute(args: {
       `Paid On: ${receipt.paidAt.slice(0, 10)}`,
     ].join('\n');
 
+    const htmlContent = `<!doctype html><html><body style="font-family:sans-serif;padding:24px;max-width:600px;margin:auto;border:1px solid #e5e7eb"><h2>${org?.displayName ?? 'SchoolChapter'}</h2><h3>Official Fee Receipt · ${receipt.receiptNumber}</h3><p><b>Branch:</b> ${branch?.name ?? ''}</p><p><b>Student:</b> ${student?.fullName ?? ''} (ID: ${student?.admissionId ?? ''})</p><p><b>Amount Paid:</b> ${formatINR(receipt.amount)}</p><p><b>Mode:</b> ${receipt.mode.toUpperCase()}${receipt.reference ? ` · Ref: ${receipt.reference}` : ''}</p><p><b>Paid On:</b> ${receipt.paidAt.slice(0, 10)}</p>${receipt.reversedAt ? `<p style="color:#b91c1c"><b>REVERSED:</b> ${receipt.reversalReason ?? ''}</p>` : ''}</body></html>`;
+
     return {
       handled: true,
       status: 200,
@@ -1204,6 +1218,7 @@ export async function handlePartDRoute(args: {
         fileName: `${receipt.receiptNumber}.txt`,
         mimeType: 'text/plain',
         textContent,
+        htmlContent,
       },
     };
   }
@@ -1232,6 +1247,14 @@ export async function handlePartDRoute(args: {
             }${m.remark ? ` (${m.remark})` : ''}`,
           )),
     ];
+    const rowsHtml = published
+      .map(
+        (m) =>
+          `<tr><td style="padding:6px;border:1px solid #ddd">${m.examName}</td><td style="padding:6px;border:1px solid #ddd">${m.subject}</td><td style="padding:6px;border:1px solid #ddd">${m.outcome === 'scored' ? `${m.marksObtained}/${m.maxMarks}` : m.outcome.toUpperCase()}</td><td style="padding:6px;border:1px solid #ddd">${m.remark ?? ''}</td></tr>`,
+      )
+      .join('');
+    const htmlContent = `<!doctype html><html><body style="font-family:sans-serif;padding:24px;max-width:680px;margin:auto"><h2>${org?.displayName ?? 'SchoolChapter'} — Published Report Card</h2><p><b>Student:</b> ${student.fullName} (ID: ${student.admissionId}) · <b>Class:</b> ${sec?.name ?? ''}</p><table style="width:100%;border-collapse:collapse"><thead><tr><th style="padding:6px;border:1px solid #ddd;text-align:left">Exam</th><th style="padding:6px;border:1px solid #ddd;text-align:left">Subject</th><th style="padding:6px;border:1px solid #ddd;text-align:left">Result</th><th style="padding:6px;border:1px solid #ddd;text-align:left">Remark</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="4" style="padding:8px">No published marks yet.</td></tr>'}</tbody></table></body></html>`;
+
     return {
       handled: true,
       status: 200,
@@ -1239,7 +1262,288 @@ export async function handlePartDRoute(args: {
         fileName: `ReportCard-${student.admissionId}.txt`,
         mimeType: 'text/plain',
         textContent: lines.join('\n'),
+        htmlContent,
         publishedCount: published.length,
+      },
+    };
+  }
+
+  // =========================================================================
+  // 7. PARALLEL EMPLOYEE 360° DRILL-DOWN (BRIEF.md §5 & §10)
+  // =========================================================================
+  const emp360Match = /^\/leadership\/employees\/([^/]+)$/.exec(pathname);
+  if (method === 'GET' && emp360Match) {
+    assertOfficeOrLeader(actor);
+    const targetPersonId = decodeURIComponent(emp360Match[1]!);
+    const person = ds.people.find(
+      (p) => p.id === targetPersonId && p.organisationId === actor.organisationId,
+    );
+    if (!person) return { handled: true, status: 404, payload: { error: 'Employee not found' } };
+
+    const grant = ds.roleGrants.find(
+      (g) => g.personId === targetPersonId && g.context === 'staff',
+    );
+    if (
+      actor.activeRole !== 'owner' &&
+      grant?.branchId &&
+      actor.activeBranchId &&
+      grant.branchId !== actor.activeBranchId
+    ) {
+      throw new AccessDeniedError('Cannot view employee from another branch.');
+    }
+
+    const dir = ext.staffDirectory.find((d) => d.personId === targetPersonId);
+    const branch = ds.branches.find((b) => b.id === (dir?.branchId ?? grant?.branchId));
+    const assignedSections = ds.teachingAssignments
+      .filter((ta) => ta.personId === targetPersonId && ta.active)
+      .map((ta) => ds.sections.find((s) => s.id === ta.sectionId)?.name)
+      .filter((n): n is string => Boolean(n));
+    const timetable = mod.timetable
+      .filter((p) => p.teacherPersonId === targetPersonId || p.substitutePersonId === targetPersonId)
+      .map((p) => ({
+        ...p,
+        sectionName: ds.sections.find((s) => s.id === p.sectionId)?.name ?? '',
+      }));
+    const attendance = mod.staffAttendance.filter((a) => a.personId === targetPersonId);
+    const leaves = mod.staffLeaves.filter((l) => l.personId === targetPersonId);
+    const leaveBalance = mod.staffLeaveBalances.find((b) => b.personId === targetPersonId);
+    const canSeeSalary = actor.activeRole === 'owner' || actor.activeRole === 'principal';
+    const payslips = canSeeSalary
+      ? mod.payslips.filter((ps) => ps.personId === targetPersonId)
+      : [];
+
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        employee: {
+          personId: person.id,
+          fullName: person.fullName,
+          role: grant?.role ?? 'support',
+          branchName: branch?.name ?? 'All branches',
+          staffCode: dir?.staffCode ?? 'STAFF',
+          department: dir?.department ?? 'support',
+          designation: dir?.designation ?? grant?.role ?? 'Staff',
+          shiftLabel: dir?.shiftLabel ?? '08:30 – 16:00',
+          joiningDate: dir?.joiningDate ?? date,
+          status: dir?.status ?? (person.active ? 'active' : 'departed'),
+          assignedClasses: assignedSections,
+          paidDaysRemaining: leaveBalance?.paidDaysRemaining ?? 6,
+        },
+        timetable,
+        attendance,
+        leaves,
+        payslips,
+      },
+    };
+  }
+
+  // =========================================================================
+  // 8. NON-TEACHING STAFF "MY DAY" WORKSPACE (BRIEF.md §10, zero student access)
+  // =========================================================================
+  if (method === 'GET' && pathname === '/employee/my-day') {
+    if (actor.activeContext !== 'staff') throw new AccessDeniedError();
+    const person = ds.people.find((p) => p.id === actor.personId);
+    if (!person) return { handled: true, status: 404, payload: { error: 'Employee not found' } };
+    const dir = ext.staffDirectory.find((d) => d.personId === actor.personId);
+    const branch = ds.branches.find((b) => b.id === (dir?.branchId ?? actor.activeBranchId));
+    const attendance = mod.staffAttendance.find(
+      (a) => a.personId === actor.personId && a.date === date,
+    );
+    const leaves = mod.staffLeaves.filter((l) => l.personId === actor.personId);
+    const leaveBalance = mod.staffLeaveBalances.find((b) => b.personId === actor.personId);
+    const payslips = mod.payslips.filter(
+      (ps) => ps.personId === actor.personId && ps.approvalStatus === 'released',
+    );
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        date,
+        employee: {
+          personId: person.id,
+          fullName: person.fullName,
+          branchName: branch?.name ?? '',
+          designation: dir?.designation ?? actor.activeRole,
+          department: dir?.department ?? 'support',
+          shiftLabel: dir?.shiftLabel ?? '08:30 – 16:00',
+          paidDaysRemaining: leaveBalance?.paidDaysRemaining ?? 6,
+        },
+        attendance: attendance ?? null,
+        leaves,
+        payslips,
+      },
+    };
+  }
+
+  // =========================================================================
+  // 9. FEE RECEIPT REVERSAL (Preserves original receipt + reopens balance; BRIEF.md §8)
+  // =========================================================================
+  const revMatch = /^\/staff\/fees\/receipts\/([^/]+)\/reverse$/.exec(pathname);
+  if (method === 'POST' && revMatch) {
+    assertOfficeOrLeader(actor);
+    const receiptId = decodeURIComponent(revMatch[1]!);
+    const body = ReverseReceiptBody.parse(await readBody());
+    const receipt = mod.feeReceipts.find(
+      (r) => r.id === receiptId && r.organisationId === actor.organisationId,
+    );
+    if (!receipt) return { handled: true, status: 404, payload: { error: 'Receipt not found' } };
+    if (
+      actor.activeRole !== 'owner' &&
+      actor.activeBranchId &&
+      receipt.branchId !== actor.activeBranchId
+    ) {
+      throw new AccessDeniedError('Cannot reverse a receipt from another branch.');
+    }
+    if (receipt.reversedAt) {
+      return {
+        handled: true,
+        status: 409,
+        payload: { error: 'Receipt has already been reversed.' },
+      };
+    }
+
+    const nextReceipts = mod.feeReceipts.map((r) =>
+      r.id === receiptId
+        ? {
+            ...r,
+            reversedAt: now,
+            reversalReason: body.reason,
+            reversedByPersonId: actor.personId,
+          }
+        : r,
+    );
+    const nextLedger = mod.feeLedger.map((item) =>
+      item.id === receipt.feeLedgerItemId
+        ? { ...item, paidAmount: Math.max(0, item.paidAmount - receipt.amount) }
+        : item,
+    );
+    const auditEvent = {
+      id: `aud_rev_${crypto.randomBytes(5).toString('hex')}`,
+      organisationId: actor.organisationId,
+      branchId: receipt.branchId,
+      actorPersonId: actor.personId,
+      actorRole: actor.activeRole,
+      action: 'fee_receipt_reversed',
+      entityType: 'fee_receipt',
+      entityId: receipt.id,
+      summary: `Reversed receipt ${receipt.receiptNumber} (${formatINR(receipt.amount)})`,
+      reason: body.reason,
+      occurredAt: now,
+      idempotencyKey: `rev_${receipt.id}_${now}`,
+    };
+
+    await store.commitPatch({
+      modules: { ...mod, feeReceipts: nextReceipts, feeLedger: nextLedger },
+      dataset: { ...ds, auditEvents: [auditEvent, ...ds.auditEvents] },
+    });
+
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        ok: true,
+        receiptId: receipt.id,
+        reopenedAmount: receipt.amount,
+      },
+    };
+  }
+
+  // =========================================================================
+  // 10. ACADEMIC-YEAR ROLLOVER EXECUTION (BRIEF.md §12)
+  // =========================================================================
+  if (method === 'POST' && pathname === '/extended/rollover/execute') {
+    if (actor.activeRole !== 'owner' && actor.activeRole !== 'principal') {
+      throw new AccessDeniedError('Only Owner or Principal can execute academic-year rollover.');
+    }
+    const body = ExecuteRolloverBody.parse(await readBody());
+    const nextLabel = body.nextAcademicYearLabel;
+    const nextStart = `${nextLabel.slice(0, 4)}-06-01` as SchoolDate;
+    const nextEndYear = Number(nextLabel.slice(0, 4)) + 1;
+    const nextEnd = `${Number.isFinite(nextEndYear) ? nextEndYear : 2029}-04-15` as SchoolDate;
+
+    const targetBranches = ds.branches.filter(
+      (b) =>
+        b.organisationId === actor.organisationId &&
+        (actor.activeRole === 'owner' || b.id === actor.activeBranchId),
+    );
+    const newAcademicYears = targetBranches.map((b) => ({
+      id: `ay_${b.code.toLowerCase()}_${nextLabel.replace(/\D/g, '')}_${crypto.randomBytes(2).toString('hex')}`,
+      organisationId: b.organisationId,
+      branchId: b.id,
+      label: nextLabel,
+      startDate: nextStart,
+      endDate: nextEnd,
+      isCurrent: true,
+    }));
+    const newAyByBranch = new Map(newAcademicYears.map((y) => [y.branchId, y.id]));
+
+    const updatedOldYears = ds.academicYears.map((y) =>
+      newAyByBranch.has(y.branchId) ? { ...y, isCurrent: false } : y,
+    );
+
+    let promotedCount = 0;
+    const nextEnrolments = [...ds.enrolments];
+    const originalCount = nextEnrolments.length;
+    for (let i = 0; i < originalCount; i++) {
+      const e = nextEnrolments[i]!;
+      const newAyId = newAyByBranch.get(e.branchId);
+      if (e.status === 'active' && newAyId) {
+        // Archive previous enrolment with endDate & create dated new-year enrolment (preserving history!)
+        nextEnrolments[i] = { ...e, status: 'transferred', endDate: date };
+        nextEnrolments.push({
+          id: `enr_${e.studentId}_${nextLabel.replace(/\D/g, '')}_${crypto.randomBytes(2).toString('hex')}`,
+          organisationId: e.organisationId,
+          branchId: e.branchId,
+          academicYearId: newAyId,
+          gradeId: e.gradeId,
+          sectionId: e.sectionId,
+          studentId: e.studentId,
+          rollNumber: e.rollNumber,
+          startDate: nextStart,
+          status: 'active',
+        });
+        promotedCount += 1;
+      }
+    }
+
+    const auditEvent = {
+      id: `aud_roll_${crypto.randomBytes(5).toString('hex')}`,
+      organisationId: actor.organisationId,
+      branchId: actor.activeBranchId,
+      actorPersonId: actor.personId,
+      actorRole: actor.activeRole,
+      action: 'academic_year_rollover',
+      entityType: 'academic_year',
+      entityId: nextLabel,
+      summary: `Rolled over ${promotedCount} active students to ${nextLabel}`,
+      occurredAt: now,
+      idempotencyKey: `rollover_${actor.organisationId}_${nextLabel}_${now}`,
+    };
+
+    await store.commitPatch({
+      dataset: {
+        ...ds,
+        academicYears: [...updatedOldYears, ...newAcademicYears],
+        enrolments: nextEnrolments,
+        auditEvents: [auditEvent, ...ds.auditEvents],
+      },
+      extended: {
+        ...ext,
+        settings: {
+          ...ext.settings,
+          academicYearLabel: nextLabel,
+        },
+      },
+    });
+
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        ok: true,
+        newAcademicYearLabel: nextLabel,
+        promotedCount,
       },
     };
   }

@@ -1,6 +1,7 @@
 import { formatSchoolDate } from '@schoolchapter/domain';
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { DemoPersona } from '../api/client';
 import { useI18n } from '../i18n';
 import { useApp } from '../state/AppContext';
 import { COLORS, FONT_SIZES, LAYOUT, SPACING } from '../tokens';
@@ -20,20 +21,24 @@ export function ProfileSheet({
   onClose,
   onSignedOut,
   onOpenPreview,
+  onSwitchedWorkspace,
 }: {
   visible: boolean;
   onClose: () => void;
   onSignedOut: () => void;
   onOpenPreview?: () => void;
+  onSwitchedWorkspace?: (next: DemoPersona) => void;
 }) {
   const { language, setLanguage, t, font, interpolate } = useI18n();
   const {
     api,
     session,
+    availableContexts,
     demoDate,
     includeFortyStudents,
     serverUrl,
     simulatedOffline,
+    switchWorkspace,
     signOut,
     signOutAllDevices,
     setServerUrl,
@@ -60,6 +65,23 @@ export function ProfileSheet({
   useEffect(() => {
     setUrlInput(serverUrl);
   }, [serverUrl, visible]);
+
+  const handleSwitchWorkspace = async (targetContext: 'staff' | 'family') => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const next = await switchWorkspace(targetContext);
+      triggerSuccessHaptic();
+      setStatusMessage(t.task4.switchedWorkspaceMsg);
+      onClose();
+      onSwitchedWorkspace?.(next);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSignOut = () => {
     signOut();
@@ -190,6 +212,17 @@ export function ProfileSheet({
 
       {session ? (
         <View style={styles.group}>
+          {availableContexts.length > 1 ? (
+            <SecondaryButton
+              label={
+                session.context === 'staff' ? t.task4.switchToParentBtn : t.task4.switchToStaffBtn
+              }
+              icon="swap-horizontal-outline"
+              onPress={() =>
+                void handleSwitchWorkspace(session.context === 'staff' ? 'family' : 'staff')
+              }
+            />
+          ) : null}
           {session.role !== 'guardian' ? (
             <>
               <SecondaryButton

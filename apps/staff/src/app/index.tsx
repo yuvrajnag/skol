@@ -25,7 +25,7 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { STAFF_BRAND } from '../config/brand';
 
-type StaffAuthMode = 'login' | 'invite';
+type StaffAuthMode = 'login' | 'invite' | 'register';
 
 export default function StaffSignInScreen() {
   const router = useRouter();
@@ -46,6 +46,13 @@ export default function StaffSignInScreen() {
   const [devOtpCode, setDevOtpCode] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
 
+  // Self-service school registration state
+  const [schoolName, setSchoolName] = useState('');
+  const [schoolCode, setSchoolCode] = useState('');
+  const [branchName, setBranchName] = useState('');
+  const [city, setCity] = useState('');
+  const [ownerName, setOwnerName] = useState('');
+
   useEffect(() => {
     if (!__DEV__) return;
     let active = true;
@@ -63,6 +70,7 @@ export default function StaffSignInScreen() {
   const routeByRole = (role: DemoPersona['role']) => {
     if (role === 'teacher') router.replace('/teacher');
     else if (role === 'office') router.replace('/office');
+    else if (role === 'support') router.replace('/employee');
     else router.replace('/leadership');
   };
 
@@ -136,6 +144,41 @@ export default function StaffSignInScreen() {
     }
   };
 
+  const handleRegisterSchool = async () => {
+    if (
+      schoolName.trim().length < 3 ||
+      branchName.trim().length < 2 ||
+      city.trim().length < 2 ||
+      ownerName.trim().length < 2 ||
+      mobileNumber.trim().length < 8 ||
+      password.length < 8 ||
+      loading
+    ) {
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.registerSchool({
+        schoolName: schoolName.trim(),
+        schoolCode: schoolCode.trim() || undefined,
+        branchName: branchName.trim(),
+        city: city.trim(),
+        ownerName: ownerName.trim(),
+        mobileNumber: mobileNumber.trim(),
+        password,
+        deviceId,
+      });
+      await signInWithToken(res.token, res.session);
+      triggerSuccessHaptic();
+      routeByRole(res.session.role);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleDevSelect = async (persona: DemoPersona) => {
     if (!__DEV__ || loading) return;
     setLoading(true);
@@ -159,6 +202,7 @@ export default function StaffSignInScreen() {
   const modeItems: { key: StaffAuthMode; label: string }[] = [
     { key: 'login', label: t.signIn.existingStaffTab },
     { key: 'invite', label: t.signIn.acceptInviteTab },
+    { key: 'register', label: t.task4.registerSchoolTab },
   ];
 
   return (
@@ -240,7 +284,7 @@ export default function StaffSignInScreen() {
             </>
           )}
         </ActionCard>
-      ) : (
+      ) : mode === 'invite' ? (
         <ActionCard>
           <FormField
             label={t.signIn.inviteCodeLabel}
@@ -269,6 +313,56 @@ export default function StaffSignInScreen() {
             loading={loading}
             disabled={!inviteCode.trim() || mobileNumber.trim().length < 8 || password.length < 8}
             onPress={() => void handleAcceptInvite()}
+          />
+        </ActionCard>
+      ) : (
+        <ActionCard>
+          <FormField
+            label={t.task4.schoolNameLabel}
+            value={schoolName}
+            onChangeText={setSchoolName}
+          />
+          <FormField
+            label={t.signIn.schoolCodeLabel}
+            value={schoolCode}
+            onChangeText={setSchoolCode}
+            placeholder={t.signIn.schoolCodePlaceholder}
+            autoCapitalize="characters"
+          />
+          <FormField
+            label={t.task4.branchNameLabel}
+            value={branchName}
+            onChangeText={setBranchName}
+          />
+          <FormField label={t.task4.cityLabel} value={city} onChangeText={setCity} />
+          <FormField label={t.task4.ownerNameLabel} value={ownerName} onChangeText={setOwnerName} />
+          <FormField
+            label={t.signIn.mobileNumberLabel}
+            value={mobileNumber}
+            onChangeText={setMobileNumber}
+            placeholder={t.signIn.mobileNumberPlaceholder}
+            keyboardType="phone-pad"
+          />
+          <FormField
+            label={t.signIn.newPasswordLabel}
+            value={password}
+            onChangeText={setPassword}
+            placeholder={t.signIn.passwordPlaceholder}
+            secureTextEntry
+            autoCapitalize="none"
+          />
+          <PrimaryButton
+            label={t.task4.registerSchoolBtn}
+            loading={loading}
+            disabled={
+              schoolName.trim().length < 3 ||
+              branchName.trim().length < 2 ||
+              city.trim().length < 2 ||
+              ownerName.trim().length < 2 ||
+              mobileNumber.trim().length < 8 ||
+              password.length < 8
+            }
+            onPress={() => void handleRegisterSchool()}
           />
         </ActionCard>
       )}

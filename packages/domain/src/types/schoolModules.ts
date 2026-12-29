@@ -125,6 +125,9 @@ export const FeeReceiptSchema = z
     reference: z.string().optional(),
     recordedByPersonId: z.string().min(1),
     paidAt: IsoTimestampSchema,
+    reversedAt: IsoTimestampSchema.optional(),
+    reversalReason: z.string().optional(),
+    reversedByPersonId: z.string().optional(),
   })
   .strict();
 export type FeeReceipt = z.infer<typeof FeeReceiptSchema>;

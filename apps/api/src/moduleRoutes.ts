@@ -425,6 +425,16 @@ export async function handleSchoolModuleRoute(args: {
         };
       });
 
+    const ext = store.getExtended();
+    const lessonIdSet = new Set(lessons.map((l) => l.id));
+    const homeworkSubmissions = ext.homeworkSubmissions
+      .filter((hs) => lessonIdSet.has(hs.lessonPostId))
+      .map((hs) => ({
+        ...hs,
+        studentName: ds.students.find((s) => s.id === hs.studentId)?.fullName ?? '',
+        lessonTopic: lessons.find((l) => l.id === hs.lessonPostId)?.topic ?? '',
+      }));
+
     return {
       handled: true,
       status: 200,
@@ -432,6 +442,7 @@ export async function handleSchoolModuleRoute(args: {
         date,
         timetable,
         lessons,
+        homeworkSubmissions,
         examSheets,
         examMarks,
         students,

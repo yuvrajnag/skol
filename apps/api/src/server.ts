@@ -48,7 +48,7 @@ export interface DemoPersona {
   personId: string;
   fullName: string;
   preferredLanguage: 'en' | 'te';
-  role: 'teacher' | 'office' | 'principal' | 'owner' | 'guardian' | 'student';
+  role: 'teacher' | 'office' | 'principal' | 'owner' | 'support' | 'guardian' | 'student';
   context: 'staff' | 'family';
   branchId?: string;
   subtitle: string;

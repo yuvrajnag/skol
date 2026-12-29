@@ -113,6 +113,10 @@ export default function StaffToolsHubScreen() {
   const [upFileName, setUpFileName] = useState('class-note.txt');
   const [upContent, setUpContent] = useState('');
 
+  // Year rollover confirmation sheet
+  const [rolloverOpen, setRolloverOpen] = useState(false);
+  const [nextYearLabel, setNextYearLabel] = useState('2028-29');
+
   const evDate = evDateOverride ?? addDaysToSchoolDate(demoDate, 3);
 
   const load = useCallback(async () => {
@@ -348,6 +352,31 @@ export default function StaffToolsHubScreen() {
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handleToggleSetting(patch),
       });
+    }
+  };
+
+  const handleExecuteRollover = async () => {
+    if (nextYearLabel.trim().length < 4 || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await adminApi.executeYearRollover(nextYearLabel.trim());
+      setRolloverOpen(false);
+      triggerSuccessHaptic();
+      setFeedback(
+        interpolate(t.task4.rolloverExecutedFeedback, {
+          count: res.promotedCount,
+          year: res.newAcademicYearLabel,
+        }),
+      );
+      await load();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleExecuteRollover(),
+      });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -682,6 +711,14 @@ export default function StaffToolsHubScreen() {
                     date: formatShortSchoolDate(s.joiningDate, language),
                   })}
                 </Text>
+                {isLeader ? (
+                  <SecondaryButton
+                    label={t.task4.viewEmployeeBtn}
+                    icon="person-circle-outline"
+                    tone="soft"
+                    onPress={() => router.push(`/leadership/employee/${s.personId}`)}
+                  />
+                ) : null}
               </SurfaceCard>
             ))}
           </View>
@@ -779,6 +816,17 @@ export default function StaffToolsHubScreen() {
                 fees: data.rolloverPreview.outstandingFeeAccounts,
               })}
             </Text>
+            {isLeader ? (
+              <SecondaryButton
+                label={t.task4.executeRolloverBtn}
+                icon="refresh-circle-outline"
+                tone="soft"
+                onPress={() => {
+                  setNextYearLabel(data.rolloverPreview.nextYear);
+                  setRolloverOpen(true);
+                }}
+              />
+            ) : null}
           </SurfaceCard>
 
           <SurfaceCard>
@@ -960,6 +1008,28 @@ export default function StaffToolsHubScreen() {
           label={t.partD.uploadSaveBtn}
           loading={saving}
           onPress={() => void handleUploadFile()}
+        />
+      </BottomSheet>
+
+      {/* Confirm Academic-Year Rollover Sheet */}
+      <BottomSheet
+        visible={rolloverOpen}
+        title={t.task4.confirmRolloverTitle}
+        onClose={() => setRolloverOpen(false)}
+      >
+        <Text style={[styles.body, { fontFamily: font('regular') }]}>
+          {t.task4.confirmRolloverBody}
+        </Text>
+        <FormField
+          label={t.task4.nextYearLabel}
+          value={nextYearLabel}
+          onChangeText={setNextYearLabel}
+        />
+        <PrimaryButton
+          label={t.task4.executeRolloverBtn}
+          loading={saving}
+          disabled={nextYearLabel.trim().length < 4}
+          onPress={() => void handleExecuteRollover()}
         />
       </BottomSheet>
     </Screen>

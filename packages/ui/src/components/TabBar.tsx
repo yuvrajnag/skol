@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useI18n } from '../i18n';
 import { COLORS, LAYOUT, SPACING } from '../tokens';
 
@@ -28,9 +28,11 @@ export function BottomTabBar({
   onSelect: (key: string) => void;
 }) {
   const { font } = useI18n();
+  const { width } = useWindowDimensions();
+  const isDesktop = width >= 960;
 
   return (
-    <View style={styles.bar}>
+    <View style={isDesktop ? styles.rail : styles.bar}>
       {tabs.map((tab) => {
         const isActive = tab.key === activeKey;
         return (
@@ -39,9 +41,13 @@ export function BottomTabBar({
             accessibilityRole="tab"
             accessibilityState={{ selected: isActive }}
             onPress={() => onSelect(tab.key)}
-            style={({ pressed }) => [styles.tab, pressed && styles.tabPressed]}
+            style={({ pressed }) => [
+              isDesktop ? styles.railTab : styles.tab,
+              isDesktop && isActive && styles.railTabActive,
+              pressed && styles.tabPressed,
+            ]}
           >
-            <View style={[styles.iconWrap, isActive && styles.iconWrapActive]}>
+            <View style={[styles.iconWrap, !isDesktop && isActive && styles.iconWrapActive]}>
               <Ionicons
                 name={isActive && tab.activeIcon ? tab.activeIcon : tab.icon}
                 size={21}
@@ -58,7 +64,7 @@ export function BottomTabBar({
             <Text
               numberOfLines={1}
               style={[
-                styles.label,
+                isDesktop ? styles.railLabel : styles.label,
                 {
                   fontFamily: font(isActive ? 'semibold' : 'medium'),
                   color: isActive ? COLORS.orangeAction : COLORS.muted,
@@ -122,5 +128,24 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     fontSize: 11,
     fontWeight: '700',
+  },
+  rail: {
+    flexDirection: 'column',
+    gap: SPACING.xs,
+  },
+  railTab: {
+    minHeight: LAYOUT.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    borderRadius: LAYOUT.cardRadius,
+  },
+  railTabActive: {
+    backgroundColor: COLORS.orangeSoft,
+  },
+  railLabel: {
+    fontSize: 15,
   },
 });

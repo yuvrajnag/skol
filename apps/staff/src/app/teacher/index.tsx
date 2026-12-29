@@ -42,6 +42,7 @@ import {
   clearLocalDraft,
   clearPendingSubmission,
   createAdminApi,
+  createExtendedApi,
   createModulesApi,
   formatLeaveStatusLabel,
   formatLeaveTypeLabel,
@@ -67,6 +68,7 @@ export default function TeacherHomeScreen() {
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
   const adminApi = useMemo(() => createAdminApi(api), [api]);
+  const extApi = useMemo(() => createExtendedApi(api), [api]);
 
   const [tab, setTab] = useState<TeacherTab>(
     tabParam === 'classes' || tabParam === 'exams' || tabParam === 'mywork'
@@ -299,6 +301,39 @@ export default function TeacherHomeScreen() {
       setSaveError({
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handleSubmitLeave(),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReviewHomework = async (
+    lessonPostId: string,
+    studentId: string,
+    submissionText: string,
+    status: 'verified' | 'returned',
+  ) => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await extApi.submitHomeworkWork(actor, {
+        lessonPostId,
+        studentId,
+        submissionText,
+        status,
+      });
+      triggerSuccessHaptic();
+      setFeedback(
+        status === 'verified'
+          ? t.task4.submissionVerifiedFeedback
+          : t.task4.submissionReturnedFeedback,
+      );
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleReviewHomework(lessonPostId, studentId, submissionText, status),
       });
     } finally {
       setSaving(false);
@@ -611,6 +646,70 @@ export default function TeacherHomeScreen() {
               ))
             )}
           </View>
+
+          {workspace?.homeworkSubmissions && workspace.homeworkSubmissions.length > 0 ? (
+            <View style={styles.group}>
+              <SectionHeader title={t.task4.submissionsHeading} icon="document-attach-outline" />
+              {workspace.homeworkSubmissions.map((sub) => (
+                <SurfaceCard key={sub.id}>
+                  <View style={styles.betweenRow}>
+                    <Text style={[styles.heading, { fontFamily: font('semibold'), flex: 1 }]}>
+                      {`${sub.studentName} · ${sub.lessonTopic}`}
+                    </Text>
+                    <TagChip
+                      label={sub.status}
+                      tone={
+                        sub.status === 'verified'
+                          ? 'good'
+                          : sub.status === 'returned'
+                            ? 'danger'
+                            : 'warn'
+                      }
+                    />
+                  </View>
+                  <Text style={[styles.body, { fontFamily: font('regular') }]}>
+                    {sub.submissionText}
+                  </Text>
+                  {sub.attachmentLabel ? (
+                    <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
+                      {sub.attachmentLabel}
+                    </Text>
+                  ) : null}
+                  {sub.status !== 'verified' ? (
+                    <View style={styles.rowGap}>
+                      <View style={styles.flex}>
+                        <SecondaryButton
+                          label={t.task4.verifyBtn}
+                          tone="soft"
+                          onPress={() =>
+                            void handleReviewHomework(
+                              sub.lessonPostId,
+                              sub.studentId,
+                              sub.submissionText,
+                              'verified',
+                            )
+                          }
+                        />
+                      </View>
+                      <View style={styles.flex}>
+                        <SecondaryButton
+                          label={t.task4.returnBtn}
+                          onPress={() =>
+                            void handleReviewHomework(
+                              sub.lessonPostId,
+                              sub.studentId,
+                              sub.submissionText,
+                              'returned',
+                            )
+                          }
+                        />
+                      </View>
+                    </View>
+                  ) : null}
+                </SurfaceCard>
+              ))}
+            </View>
+          ) : null}
         </>
       ) : null}
 

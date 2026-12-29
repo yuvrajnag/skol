@@ -22,6 +22,7 @@ export const RoleSchema = z.enum([
   'office',
   'principal',
   'owner',
+  'support',
   'guardian',
   'student',
 ]);

@@ -45,6 +45,7 @@ import {
   createModulesApi,
   formatLeaveStatusLabel,
   formatLeaveTypeLabel,
+  formatPaymentModeLabel,
   formatPayslipApprovalLabel,
   triggerSuccessHaptic,
   useApp,
@@ -97,6 +98,16 @@ export default function LeadershipHomeScreen() {
   const [feeDiscount, setFeeDiscount] = useState('0');
   const [feeDueDateOverride, setFeeDueDate] = useState<SchoolDate | null>(null);
   const feeDueDate = feeDueDateOverride ?? addDaysToSchoolDate(demoDate, 14);
+
+  // Record campus expense sheet
+  const [expOpen, setExpOpen] = useState(false);
+  const [expCategory, setExpCategory] = useState('');
+  const [expPayee, setExpPayee] = useState('');
+  const [expAmount, setExpAmount] = useState('');
+
+  // Reverse fee receipt sheet
+  const [revReceiptId, setRevReceiptId] = useState<string | null>(null);
+  const [revReason, setRevReason] = useState('');
 
   const loadData = useCallback(async () => {
     if (!actor) return;
@@ -274,6 +285,58 @@ export default function LeadershipHomeScreen() {
       setSaveError({
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handleCreateFee(),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRecordExpense = async () => {
+    const amt = Number(expAmount);
+    if (expCategory.trim().length < 2 || expPayee.trim().length < 2 || !amt || amt <= 0 || saving) {
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await modApi.recordExpense(actor, demoDate, {
+        branchId: actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur,
+        category: expCategory.trim(),
+        payee: expPayee.trim(),
+        amount: amt,
+      });
+      setExpOpen(false);
+      setExpCategory('');
+      setExpPayee('');
+      setExpAmount('');
+      triggerSuccessHaptic();
+      setFeedback(t.task4.expenseSavedFeedback);
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleRecordExpense(),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReverseReceipt = async () => {
+    if (!revReceiptId || revReason.trim().length < 3 || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await adminApi.reverseFeeReceipt(revReceiptId, revReason.trim());
+      setRevReceiptId(null);
+      setRevReason('');
+      triggerSuccessHaptic();
+      setFeedback(t.task4.receiptReversedFeedback);
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleReverseReceipt(),
       });
     } finally {
       setSaving(false);
@@ -583,11 +646,23 @@ export default function LeadershipHomeScreen() {
             />
           </View>
 
-          <PrimaryButton
-            label={t.partD.createFeeBtn}
-            icon="add-circle-outline"
-            onPress={() => setFeeOpen(true)}
-          />
+          <View style={styles.rowGap}>
+            <View style={styles.flex}>
+              <PrimaryButton
+                label={t.partD.createFeeBtn}
+                icon="add-circle-outline"
+                onPress={() => setFeeOpen(true)}
+              />
+            </View>
+            <View style={styles.flex}>
+              <SecondaryButton
+                label={t.task4.recordExpenseBtn}
+                icon="receipt-outline"
+                tone="soft"
+                onPress={() => setExpOpen(true)}
+              />
+            </View>
+          </View>
 
           <View style={styles.group}>
             <SectionHeader title={t.leadership.pendingStudentBalances} icon="wallet-outline" />
@@ -636,6 +711,39 @@ export default function LeadershipHomeScreen() {
               </SurfaceCard>
             ))}
           </View>
+
+          {ops.finance.receipts.length > 0 ? (
+            <View style={styles.group}>
+              <SectionHeader title={t.family.receiptsHeading} icon="receipt-outline" />
+              {ops.finance.receipts.map((r) => (
+                <SurfaceCard key={r.id}>
+                  <View style={styles.betweenRow}>
+                    <View style={styles.flex}>
+                      <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
+                        {r.receiptNumber}
+                      </Text>
+                      <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
+                        {`${formatPaymentModeLabel(r.mode, t)} · ${formatINR(r.amount)}`}
+                      </Text>
+                    </View>
+                    {r.reversedAt ? (
+                      <TagChip label={t.task4.reversedTag} tone="danger" />
+                    ) : (
+                      <SecondaryButton
+                        label={t.task4.reverseReceiptBtn}
+                        onPress={() => setRevReceiptId(r.id)}
+                      />
+                    )}
+                  </View>
+                  {r.reversalReason ? (
+                    <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
+                      {r.reversalReason}
+                    </Text>
+                  ) : null}
+                </SurfaceCard>
+              ))}
+            </View>
+          ) : null}
         </>
       ) : null}
 
@@ -808,8 +916,9 @@ export default function LeadershipHomeScreen() {
             <SectionHeader title={t.leadership.staffAttendanceToday} icon="time-outline" />
             <SurfaceCard>
               {ops.people.staffAttendance.map((sa, idx) => (
-                <View
+                <Pressable
                   key={sa.id}
+                  onPress={() => router.push(`/leadership/employee/${sa.personId}`)}
                   style={[
                     styles.betweenRow,
                     idx < ops.people.staffAttendance.length - 1 && styles.rowBorder,
@@ -828,7 +937,7 @@ export default function LeadershipHomeScreen() {
                     </Text>
                   </View>
                   <TagChip label={t.common.attended} tone="good" />
-                </View>
+                </Pressable>
               ))}
             </SurfaceCard>
           </View>
@@ -951,6 +1060,55 @@ export default function LeadershipHomeScreen() {
           label={t.partD.createFeeBtn}
           loading={saving}
           onPress={() => void handleCreateFee()}
+        />
+      </BottomSheet>
+
+      {/* Record Campus Expense Sheet */}
+      <BottomSheet
+        visible={expOpen}
+        title={t.task4.recordExpenseTitle}
+        onClose={() => setExpOpen(false)}
+      >
+        <FormField
+          label={t.task4.expenseCategoryLabel}
+          value={expCategory}
+          onChangeText={setExpCategory}
+        />
+        <FormField
+          label={t.task4.expensePayeeLabel}
+          value={expPayee}
+          onChangeText={setExpPayee}
+        />
+        <FormField
+          label={t.office.amountInrLabel}
+          value={expAmount}
+          onChangeText={setExpAmount}
+          keyboardType="numeric"
+        />
+        <PrimaryButton
+          label={t.task4.recordExpenseBtn}
+          loading={saving}
+          onPress={() => void handleRecordExpense()}
+        />
+      </BottomSheet>
+
+      {/* Reverse Fee Receipt Sheet */}
+      <BottomSheet
+        visible={Boolean(revReceiptId)}
+        title={t.task4.reverseReceiptTitle}
+        onClose={() => setRevReceiptId(null)}
+      >
+        <FormField
+          label={t.task4.reversalReasonLabel}
+          value={revReason}
+          onChangeText={setRevReason}
+          multiline
+        />
+        <PrimaryButton
+          label={t.task4.reverseReceiptBtn}
+          loading={saving}
+          disabled={revReason.trim().length < 3}
+          onPress={() => void handleReverseReceipt()}
         />
       </BottomSheet>
 

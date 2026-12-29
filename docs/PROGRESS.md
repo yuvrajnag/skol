@@ -1,72 +1,77 @@
-# SchoolChapter — Autonomous Build Progress (Parts A–E)
+# SchoolChapter — Autonomous Build Progress
 
-> All commits are **local only** (nothing pushed to GitHub, nothing published, no money spent).
+> Recent hardening & completion work (Tasks 1–4) is committed **locally on `main`** (earlier Parts A–E were pushed to `origin/main` at `a04a052`). Nothing paid, nothing published to app stores.
 
 ## 1. Done
 
-### Part A — Fix What Is Wrong (Committed locally: `d5f2fdb`, `974e46b`)
-- Blocked incomplete exam publishing on both server and UI (`IncompleteMarkSheetError`, HTTP 400 `INCOMPLETE_MARK_SHEET` listing missing student names).
-- Server-authoritative IST (`Asia/Kolkata`) timestamps for staff check-in/out (removed all hardcoded client times).
-- Replaced hardcoded dates & single-exam flows with `DatePickerField` and real multi-exam `examSheets` selection.
-- Enforced 100% English/Telugu parity (`i18n-and-part-a.test.ts`), zero hardcoded screen text (`screen-i18n-guard.test.ts`), human-readable status labels (no raw enums or `YYYY-MM-DD`), persistent role bottom navigation bars, dedicated Staff Help copy (zero child/family text), and `SaveErrorBanner` retry handling on every save.
-- Isolated 40-student test class (`includeFortyStudentSection` defaults to `false`).
+### Hardening & Brief Completion (Tasks 1–4 — TDD-First)
 
-### Part B — Visual Redesign (Committed locally: `5f971bf`)
-- Signature SVG `BookmarkHeader` (`#C2410C` → `#9A3412` gradient with notched lower edge) on home screens + `BookmarkLogoMark` on Sign-In.
-- 3-column Teacher Register seat grid (initials, first name, roll number, colour + icon + word status, 4-choice sheet, live counter beside bottom button).
-- SVG `AttendanceRing` + per-class/branch `ProgressBarLine` + `MoneyComparisonBar` on Leadership Overview.
-- Parent Home horizontal Today's Classes ribbon with `"Now"` marker, Student Home large tick rows for homework & Pack My Bag, raised `ActionCard` only for primary actions, hairline `DividerRow` lists, bespoke two-tone SVG empty states, haptics, and reduced-motion support.
+1. **Task 1 — Strict Dev Gating & Zero Default Passwords Outside Dev (Committed locally: `a7f19c6`):**
+   - `POST /auth/dev-login`, `/dev/*`, `/demo/people`, and fixed OTP (`123456` / `devOtpCode`) are **OFF by default** unless `ALLOW_DEV=true`.
+   - Even when `ALLOW_DEV=true`, dev routes only accept requests from `localhost` (`127.0.0.1` / `::1`) OR requests carrying a timing-safe matching `x-dev-secret` header matching `DEV_ACCESS_SECRET` from `.env` (for LAN phone testing).
+   - `createInitialAuthState()` NEVER seeds default passwords (`Staff@2027`, `Jai@2027`, `Diya@2027`) or trusted devices outside dev.
+   - Failing test written first and verified passing in `apps/api/src/__tests__/dev-gating.test.ts`.
 
-### Part C — Real Accounts & PostgreSQL Database (Committed locally: `113864c`)
-- Server strictly rejects spoofed `x-actor-*` / `x-org-id` headers (HTTP `403 REJECTED_ACTOR_HEADERS`).
-- Real `scrypt` password hashing, 5-try brute-force lockout (HTTP `423`), SHA-256 hashed Bearer tokens stored in `expo-secure-store`, **Sign out on all devices** (`POST /auth/logout-all`).
-- All 3 real sign-in flows: Student (school code + admission ID + password + temp password forced change + office reset + **DPDP parental consent gate** before under-18 sign-in), Parent (mobile + dev fake OTP `123456` + first-sign-in consent), Staff (office invite + password + new-device OTP).
-- Dev quick-login disabled when `NODE_ENV=production` and compiled out when `!__DEV__`.
-- Privacy Policy, School Office contact, and Account Deletion Request (`POST /auth/deletion-request`) added in `ProfileSheet` and Help screens.
-- Full Prisma v6 PostgreSQL schema (`apps/api/prisma/schema.prisma`), `PrismaPostgresAdapter`, `docker-compose.yml`, and `.env.example` targeting **Mumbai (`ap-south-1`, `Asia/Kolkata`)**.
+2. **Task 2 — Permission Enforcement on Every Read & Write by ID (Committed locally: `a7f19c6`):**
+   - Added `apps/api/src/routePermissions.ts` (`assertCanAccessSectionOrBranch`, `assertCanAccessStudentLesson`) and enforced strict org/branch/section/student ownership checks on every ID-addressed route: uploaded files (`GET /extended/files/:fileId`, `POST /extended/files/upload`), fee receipts (`GET /family/receipts/:id/download` — blocks students and wrong parents), report cards, weekly timetables (`GET /timetable/week?sectionId=...`), homework toggle/submissions, calendar responses, photo album removal requests, study resources, Student 360°, and Employee 360°.
+   - Failing test written first (verified 7A parent previously opened 7B file, now strictly blocked with `403`) in `apps/api/src/__tests__/permissions-by-id.test.ts`.
 
-### Part D — Missing Essentials & `BRIEF.md` Audit (Committed locally: `a64572e`, `e906554`)
-- **School Setup CRUD & Timetable Editor (`apps/staff/src/app/setup/index.tsx` + `/setup/*`):** Add/edit/deactivate students, reset student password, link parents, add/invite/deactivate staff, create sections, assign class teachers, add subjects, and add/delete timetable periods with 409 teacher double-booking clash detection.
-- **Bulk CSV Import Commit (`POST /extended/import/commit`):** Saves valid rows and returns structured error rows for invalid/review entries.
-- **Calendar Event & File/Photo Upload:** Create calendar events with RSVP/Consent toggles and upload notes/PDFs/photos (≤ 5 MB) in Staff Tools; Families open them in an in-app Document/Photo Viewer in Family Hub.
-- **Exam & Fee Builders:** Create new exam sheets and fee structures with concessions/discounts & due dates from Leadership & Office screens.
-- **Week Timetable (Mon–Sat), Monthly Attendance History & Downloads:** Today/Week toggle for Teachers & Students; Monthly Attendance History on Parent Home; Download/Share Official Fee Receipts & Published Report Cards.
-- **Honest Screen-by-Screen Audit:** Completed in `docs/BRIEF_AUDIT.md` (34 Built, 12 Partly built, 5 Missing).
+3. **Task 3 — Real Relational Prisma Tables, Atomic Transactions & Real PostgreSQL Test (Committed locally: `5737b9f`):**
+   - Deleted the single JSON blob `SchoolStateSnapshot` table from `apps/api/prisma/schema.prisma` and replaced it with **46 normalized relational PostgreSQL tables** across all domain, module, extended, auth, uploaded file, push token, and account deletion entities.
+   - Rewrote `apps/api/src/prismaStore.ts` to read/write all relational tables inside awaited atomic `prisma.$transaction(..., { timeout: 30_000 })` calls and throw `PersistenceError` on failure.
+   - Converted every store mutation across `store.ts`, `server.ts`, `authRoutes.ts`, `moduleRoutes.ts`, `extendedRoutes.ts`, and `adminRoutes.ts` to `await` persistence **before** mutating in-memory state; failed writes return HTTP `500 PERSISTENCE_FAILED` cleanly without corrupting server state.
+   - Tested end-to-end against a **real PostgreSQL 19.0 instance** (`embedded-postgres` with UTF-8/C locale) in `apps/api/src/__tests__/postgres-relational.test.ts`: verified zero `SchoolStateSnapshot` table, verified rows directly via `PrismaClient` (`Student`, `AuthSession`, `UploadedFile`), verified restart hydration from PostgreSQL, and verified HTTP `500` + zero in-memory drift on write failure.
 
-### Part E — Pre-Release Readiness & English + Telugu Screenshots (Committed locally)
-- Generated bespoke branded SchoolChapter & SchoolChapter Staff PNG app icons, adaptive icons, and splash screens (`apps/family/assets/*`, `apps/staff/assets/*`).
-- Configured `eas.json` (`development` dev-client for push notifications, `preview` APK, `production` Android `.aab`) and updated `app.json` (`POST_NOTIFICATIONS`, `expo-secure-store` plugin, branded splash & adaptive icons).
-- Created `docs/RELEASE_CHECKLIST.md` with Google Play Data Safety answers, DPDP checklist, low-cost Android & offline device test plan, and India DLT SMS provider comparison (MSG91 vs Fast2SMS).
-- Captured **52 clean mobile screenshots** (`390×844 @2x`): 24 English + 24 Telugu + 4 Large-Font QA — with real Bearer auth, verified live Parent Absence Alert in both languages, and `ProfileSheet` closed on every capture.
+4. **Task 4 — Completed Non-`Later` `Missing` & `Partly built` Items from `docs/BRIEF_AUDIT.md` (Committed locally):**
+   - **Self-Service "Register a School" Wizard:** `POST /auth/register-school` + `"Register school"` tab in `apps/staff/src/app/index.tsx` creating isolated `Organisation`, `Branch`, `AcademicYear`, starter `Grade`/`Section`, and Owner session.
+   - **Multi-Context Workspace Switch:** `GET /auth/me` (`availableContexts`) + `POST /auth/switch-context` + `ProfileSheet` switch button via `AppContext.switchWorkspace` (enforces `403` for single-context accounts).
+   - **Parallel Employee 360° Drill-Down:** `GET /leadership/employees/:personId` (branch-scoped) + `apps/staff/src/app/leadership/employee/[personId].tsx`, linked from Leadership People & Tools Staff Directory.
+   - **Non-Teaching Staff Dedicated Workspace ("My Day"):** `'support'` role in `@schoolchapter/domain`, `GET /employee/my-day`, `apps/staff/src/app/employee/index.tsx` (shift check-in/out, leave, private payslips, zero student data).
+   - **Digital Homework Submissions (Student + Teacher):** Student Study tab `"Submit work"` sheet + Teacher Classes tab submissions review (`Verify` / `Return for fix`).
+   - **Fee Reversals & Expense Recording UI:** `POST /staff/fees/receipts/:receiptId/reverse` (preserves original receipt, reopens balance, logs audit event) + `"Record expense"` & `"Reverse receipt"` bottom sheets on Office Fees and Leadership Money tabs.
+   - **Academic-Year Rollover Execution:** `POST /extended/rollover/execute` (creates next academic year, promotes/carries forward active students preserving historical attendance/marks/receipts) + confirmation sheet in Tools Admin tab.
+   - **Printable HTML / Save PDF for Receipts & Report Cards:** Server returns `htmlContent` on receipt & report-card downloads; Parent & Student viewers expose `"Print / Save PDF"` alongside `"Share / Save file"`.
+   - **Desktop-Wide Management Split-Pane Layout:** `Screen.tsx` & `TabBar.tsx` automatically render a 236px left navigation rail + `maxWidth: 1080` wide workspace on screens `≥ 960px` while keeping compact mobile layout `< 960px`.
+   - Updated `docs/BRIEF_AUDIT.md` honestly (**38 Built**, **3 Partly built**, **2 Missing** including 1 `Later` item and 1 cloud-infra item).
+
+### Earlier Foundation (Parts A–E — Pushed to `origin/main` at `a04a052`)
+- **Part A:** Exam completeness gate (`400 INCOMPLETE_MARK_SHEET`), server IST timestamps, `DatePickerField`, 100% EN/TE parity & `screen-i18n-guard.test.ts`, isolated 40-student test section.
+- **Part B:** Signature `BookmarkHeader`, 3-column Teacher Register seat grid, `AttendanceRing`, `ProgressBarLine`, `MoneyComparisonBar`, Parent Today's Classes ribbon, Student tick rows, haptics & reduced motion.
+- **Part C:** Real `scrypt` passwords, Bearer tokens in `expo-secure-store`, 5-try lockout, DPDP under-18 parental consent gate, Privacy Policy & Account Deletion request, rejected spoofed `x-actor-*` headers.
+- **Part D:** School Setup CRUD, Timetable Editor with 409 clash detection, CSV Import commit, Calendar Events & File/Photo uploads, Exam & Fee builders, Mon–Sat Week Timetable, Monthly Attendance History.
+- **Part E:** Branded Family & Staff app icons/splash, `eas.json` profiles, `docs/RELEASE_CHECKLIST.md`, 52 EN/TE/Large-Font mobile QA screenshots.
 
 ---
 
 ## 2. Verified How
 
-- **`npm run verify`** across all 5 workspaces (`@schoolchapter/domain`, `@schoolchapter/ui`, `@schoolchapter/api`, `@schoolchapter/family`, `@schoolchapter/staff`):
-  - `typecheck`: 0 errors.
-  - `lint`: 0 errors, 0 warnings.
-  - `test`: **58/58 automated tests passing** (`domain` 34, `api` 11 including `auth.test.ts`, `part-d.test.ts`, and `screen-i18n-guard.test.ts`, `family` 3, `staff` 10 including `i18n-and-part-a.test.ts` and `part-d-setup.test.tsx`).
-- **Prisma schema:** `npx prisma validate` & `npx prisma generate` passed cleanly with Prisma v6.19.3.
-- **Expo Web builds:** Both `apps/family` and `apps/staff` exported cleanly with Noto Sans Telugu + Plus Jakarta Sans fonts.
-- **Visual QA:** Captured & visually inspected English, Telugu, and Large-Font PNG screenshots via headless Chrome at `390×844 @2x`, verifying the real Parent Absence Alert flow, 3-column Teacher Register, Principal Attendance Ring, School Setup screen, and closed `ProfileSheet`.
+- **Full `npm run verify`** across all 5 workspaces (`@schoolchapter/domain`, `@schoolchapter/ui`, `@schoolchapter/api`, `@schoolchapter/family`, `@schoolchapter/staff`):
+  - `typecheck`: **0 errors** across all 5 workspaces.
+  - `lint`: **0 errors, 0 warnings** across all 5 workspaces.
+  - `test`: **69/69 automated tests passing**:
+    - `@schoolchapter/domain`: 6 test files, **34 tests passed**.
+    - `@schoolchapter/api`: 8 test files, **19 tests passed** — including `dev-gating.test.ts`, `permissions-by-id.test.ts`, `postgres-relational.test.ts` (**running against real PostgreSQL 19.0**), `task4-brief-completion.test.ts`, `auth.test.ts`, `part-d.test.ts`, `api.test.ts`, and `screen-i18n-guard.test.ts`.
+    - `@schoolchapter/family`: 1 suite, **3 tests passed**.
+    - `@schoolchapter/staff`: 6 suites, **13 tests passed** — including `i18n-and-part-a.test.ts` (verifying 100% Telugu parity across all new Task 4 keys), `task4-ui.test.tsx`, `part-d-setup.test.tsx`, `teacher-flow.test.tsx`, `office-and-leadership.test.tsx`, and `design-system.test.tsx`.
+- **Prisma schema & client:** `npx prisma validate` and `npx prisma generate` succeeded with Prisma v6.19.3 (46 relational tables, zero `SchoolStateSnapshot`), and `prisma db push --force-reset` executed cleanly against real PostgreSQL 19.0 inside `postgres-relational.test.ts`.
 
 ---
 
-## 3. Not Verified (Honest Gaps)
+## 3. What Could NOT Be Tested (Honest Gaps)
 
-- **Physical low-cost Android phone (360 dp, Android 11–14, slow 3G/offline):** No `adb` or physical Android device is attached to this machine; tested via headless mobile viewport & Jest/Vitest offline mocks only.
-- **Live PostgreSQL runtime:** Docker daemon is not running locally and no cloud `DATABASE_URL` is configured yet, so runtime tests executed against the automatic `JsonFileStore` dev fallback while `PrismaPostgresAdapter` + `schema.prisma` were validated statically.
-- **Live Push Notifications (FCM / Expo Push):** Requires EAS `development` build installed on a physical Android phone + Firebase project credentials.
-- **Live SMS OTP & WhatsApp delivery:** Deliberately kept in free dev-fake/simulator mode so zero money is spent without approval.
-- **Human native Telugu copy review:** Every Telugu string in `packages/ui/src/i18n/te.ts` is marked `// REVIEW(te)` for native speaker sign-off.
+- **Physical low-cost Android phone (360 dp, Android 11–14, real slow 3G/offline):** No physical Android device or `adb` emulator is attached to this machine; mobile UI, offline draft/retry, and responsive desktop (`≥ 960px`) layouts were verified via Jest/React Native Testing Library and headless Chrome viewports, not a physical handset.
+- **Live Cloud PostgreSQL Hosting (Mumbai `ap-south-1` RDS / Supabase) & Backup/Restore Drills:** Relational Prisma persistence was tested end-to-end against a real local PostgreSQL 19.0 server (`embedded-postgres`), NOT yet against a provisioned cloud RDS/Supabase instance in `ap-south-1` with automated backup restore drills.
+- **Live Push Notifications (FCM / Expo Push):** `POST /auth/push-token` persists tokens to PostgreSQL, but live push delivery requires Firebase project credentials + an EAS `development` build installed on a physical phone.
+- **Live Paid SMS OTP (India TRAI DLT — MSG91 / Fast2SMS) & Meta WhatsApp Cloud API:** Intentionally NOT connected so zero money is spent without explicit approval; Parent OTP and WhatsApp reminders remain in dev-gated / simulator mode.
+- **Cloud Object Storage (AWS S3 / Cloudflare R2 Mumbai) & ClamAV Malware Scanning:** Uploaded files are persisted in the PostgreSQL `UploadedFile` table (≤ 5 MB limit), not yet backed by S3/R2 + antivirus scanning infrastructure.
+- **Online Payment Gateway (UPI / Razorpay):** Marked **Later** in `BRIEF.md §8` and not built.
+- **Human Native Telugu Speaker Review:** Automated tests verify 100% key parity and Telugu Unicode script presence across `packages/ui/src/i18n/te.ts`, but phrasing has not yet been reviewed by a native Telugu educator/parent (`// REVIEW(te)`).
 
 ---
 
-## 4. What Is Needed From You Next
+## 4. Next Steps When Ready
 
-1. **Review the English & Telugu screenshot gallery** (`all_screens_en_te_gallery.md` / zip) and confirm visual polish & Telugu phrasing.
-2. **Database & Hosting (Mumbai `ap-south-1`):** Start Docker Desktop locally (`docker compose up -d`) or provide a Mumbai PostgreSQL `DATABASE_URL` to run `npx prisma migrate deploy`.
-3. **Paid Messaging Approval (before going live):** Approve TRAI DLT registration + SMS provider (**MSG91** or **Fast2SMS**) for real Parent/Staff OTP, and WhatsApp Business API when ready.
-4. **Expo / EAS Account + Physical Android Phone:** Run `eas build --profile development --platform android` to test real push notifications and budget-phone large-font/offline behavior.
-5. **Git Push & Play Store:** All work is committed locally on `main` — tell me when you want to push or prepare Play Store uploads.
+1. **Push local commits** (`a7f19c6`, `5737b9f`, and the Task 4 commit) to `origin/main` when you give the go-ahead.
+2. **Provision Mumbai (`ap-south-1`) PostgreSQL + Object Storage** and set `DATABASE_URL` & `ALLOW_DEV=false` in production `.env`.
+3. **Approve TRAI DLT + SMS/WhatsApp provider** (MSG91 or Fast2SMS) before enabling real OTP / WhatsApp sends.
+4. **Build EAS `development` APK** and test on a physical low-cost Android phone for live push notifications, offline register sync, and large-font legibility.

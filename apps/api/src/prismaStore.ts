@@ -465,6 +465,9 @@ export class PrismaPostgresAdapter {
         reference: fr.reference ?? undefined,
         recordedByPersonId: fr.recordedByPersonId,
         paidAt: fr.paidAt,
+        reversedAt: fr.reversedAt ?? undefined,
+        reversalReason: fr.reversalReason ?? undefined,
+        reversedByPersonId: fr.reversedByPersonId ?? undefined,
       })),
       expenses: expenses.map((ex) => ({
         id: ex.id,

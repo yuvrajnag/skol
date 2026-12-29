@@ -12,6 +12,7 @@ import {
   ErrorState,
   FONT_SIZES,
   FamilyStudentHubResponse,
+  FormField,
   LAYOUT,
   LoadingState,
   PrimaryButton,
@@ -29,8 +30,10 @@ import {
   TagChip,
   WeekTimetableResponse,
   createAdminApi,
+  createExtendedApi,
   createModulesApi,
   formatMarkOutcomeLabel,
+  printOrOpenHtmlDocument,
   shareOrDownloadTextDocument,
   triggerLightHaptic,
   triggerSuccessHaptic,
@@ -55,6 +58,7 @@ export default function StudentHomeScreen() {
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
   const adminApi = useMemo(() => createAdminApi(api), [api]);
+  const extApi = useMemo(() => createExtendedApi(api), [api]);
 
   const [tab, setTab] = useState<StudentTab>(
     tabParam === 'study' || tabParam === 'schedule' || tabParam === 'results'
@@ -69,7 +73,13 @@ export default function StudentHomeScreen() {
   const [docViewer, setDocViewer] = useState<{
     fileName: string;
     content: string;
+    htmlContent?: string;
   } | null>(null);
+  const [submitLessonId, setSubmitLessonId] = useState<string | null>(null);
+  const [submitText, setSubmitText] = useState('');
+  const [submitAttach, setSubmitAttach] = useState('');
+  const [submittingWork, setSubmittingWork] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [checkedBag, setCheckedBag] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -140,12 +150,43 @@ export default function StudentHomeScreen() {
     setSaveError(null);
     try {
       const res = await adminApi.downloadReportCard(data.student.id);
-      setDocViewer({ fileName: res.fileName, content: res.textContent });
+      setDocViewer({
+        fileName: res.fileName,
+        content: res.textContent,
+        htmlContent: res.htmlContent,
+      });
     } catch (err) {
       setSaveError({
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handleDownloadReportCard(),
       });
+    }
+  };
+
+  const handleSubmitDigitalWork = async () => {
+    if (!data || !submitLessonId || submitText.trim().length < 2 || submittingWork) return;
+    setSubmittingWork(true);
+    setSaveError(null);
+    try {
+      await extApi.submitHomeworkWork(actor, {
+        lessonPostId: submitLessonId,
+        studentId: data.student.id,
+        submissionText: submitText.trim(),
+        attachmentLabel: submitAttach.trim() || undefined,
+      });
+      setSubmitLessonId(null);
+      setSubmitText('');
+      setSubmitAttach('');
+      triggerSuccessHaptic();
+      setFeedback(t.task4.submissionSentFeedback);
+      await loadDay();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleSubmitDigitalWork(),
+      });
+    } finally {
+      setSubmittingWork(false);
     }
   };
 
@@ -199,6 +240,14 @@ export default function StudentHomeScreen() {
           onRetry={saveError.retry}
           onDismiss={() => setSaveError(null)}
         />
+      ) : null}
+
+      {feedback ? (
+        <SurfaceCard tone="soft">
+          <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
+            {feedback}
+          </Text>
+        </SurfaceCard>
       ) : null}
 
       {loading && !data ? <LoadingState /> : null}
@@ -402,6 +451,12 @@ export default function StudentHomeScreen() {
                           selected={isDone}
                           onPress={() => void handleToggleHomework(lesson.id, !isDone)}
                         />
+                        <SecondaryButton
+                          label={t.task4.submitDigitalWorkBtn}
+                          icon="cloud-upload-outline"
+                          tone="soft"
+                          onPress={() => setSubmitLessonId(lesson.id)}
+                        />
                       </>
                     ) : null}
                   </SurfaceCard>
@@ -537,8 +592,43 @@ export default function StudentHomeScreen() {
               icon="share-outline"
               onPress={() => void shareOrDownloadTextDocument(docViewer.fileName, docViewer.content)}
             />
+            {docViewer.htmlContent ? (
+              <SecondaryButton
+                label={t.task4.printOrPdfBtn}
+                icon="print-outline"
+                tone="soft"
+                onPress={() => {
+                  if (docViewer.htmlContent) printOrOpenHtmlDocument(docViewer.htmlContent);
+                }}
+              />
+            ) : null}
           </>
         ) : null}
+      </BottomSheet>
+
+      {/* Submit Digital Homework Sheet */}
+      <BottomSheet
+        visible={Boolean(submitLessonId)}
+        title={t.task4.submitWorkTitle}
+        onClose={() => setSubmitLessonId(null)}
+      >
+        <FormField
+          label={t.task4.answerTextLabel}
+          value={submitText}
+          onChangeText={setSubmitText}
+          multiline
+        />
+        <FormField
+          label={t.task4.attachmentOptionalLabel}
+          value={submitAttach}
+          onChangeText={setSubmitAttach}
+        />
+        <PrimaryButton
+          label={t.task4.sendSubmissionBtn}
+          loading={submittingWork}
+          disabled={submitText.trim().length < 2}
+          onPress={() => void handleSubmitDigitalWork()}
+        />
       </BottomSheet>
 
       <ProfileSheet

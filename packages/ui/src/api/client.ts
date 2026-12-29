@@ -18,7 +18,7 @@ export interface DemoPersona {
   personId: string;
   fullName: string;
   preferredLanguage: 'en' | 'te';
-  role: 'teacher' | 'office' | 'principal' | 'owner' | 'guardian' | 'student';
+  role: 'teacher' | 'office' | 'principal' | 'owner' | 'support' | 'guardian' | 'student';
   context: 'staff' | 'family';
   branchId?: string;
   subtitle: string;
@@ -351,8 +351,37 @@ export class SchoolChapterApiClient {
     }>('/auth/dev-login', { method: 'POST', body: payload });
   }
 
+  registerSchool(payload: {
+    schoolName: string;
+    schoolCode?: string;
+    branchName: string;
+    city: string;
+    ownerName: string;
+    mobileNumber: string;
+    password: string;
+    deviceId: string;
+  }) {
+    return this.request<{
+      organisationId: string;
+      branchId: string;
+      schoolCode: string;
+      token: string;
+      session: DemoPersona;
+    }>('/auth/register-school', { method: 'POST', body: payload });
+  }
+
+  switchContext(payload: { targetContext: 'staff' | 'family'; deviceId: string }) {
+    return this.request<{
+      token: string;
+      session: DemoPersona;
+    }>('/auth/switch-context', { method: 'POST', body: payload });
+  }
+
   getMe() {
-    return this.request<{ session: DemoPersona }>('/auth/me');
+    return this.request<{
+      session: DemoPersona;
+      availableContexts?: ('staff' | 'family')[];
+    }>('/auth/me');
   }
 
   changePassword(payload: { currentPassword: string; newPassword: string }) {

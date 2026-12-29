@@ -58,6 +58,18 @@ export interface TeacherWorkspaceResponse {
     TimetablePeriod & { sectionName: string; teacherName: string; substituteName?: string }
   >;
   lessons: Array<LessonPost & { sectionName: string; authorName: string }>;
+  homeworkSubmissions?: Array<{
+    id: string;
+    lessonPostId: string;
+    studentId: string;
+    studentName: string;
+    lessonTopic: string;
+    submissionText: string;
+    attachmentLabel?: string;
+    status: 'submitted' | 'verified' | 'returned' | 'excused';
+    teacherFeedback?: string;
+    submittedAt: string;
+  }>;
   examSheets: Array<ExamSheetDefinition & { sectionName: string }>;
   examMarks: Array<ExamMarkEntry & { studentName: string; sectionName: string }>;
   students: Array<{

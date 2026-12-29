@@ -72,7 +72,9 @@ export default function SchoolSetupScreen() {
   const [staffSheetMode, setStaffSheetMode] = useState<'add' | 'invite' | null>(null);
   const [sfName, setSfName] = useState('');
   const [sfMobile, setSfMobile] = useState('');
-  const [sfRole, setSfRole] = useState<'teacher' | 'office' | 'principal' | 'owner'>('teacher');
+  const [sfRole, setSfRole] = useState<'teacher' | 'office' | 'principal' | 'owner' | 'support'>(
+    'teacher',
+  );
   const [sfDesignation, setSfDesignation] = useState('');
 
   // Add section & assign teacher
@@ -140,7 +142,9 @@ export default function SchoolSetupScreen() {
         ? t.partD.roleOffice
         : r === 'principal'
           ? t.partD.rolePrincipal
-          : t.partD.roleOwner;
+          : r === 'support'
+            ? t.partD.roleSupport
+            : t.partD.roleOwner;
 
   const roleBaseRoute = actor.activeRole === 'office' ? '/office' : '/leadership';
   const roleTabs: TabItem[] =
@@ -791,7 +795,7 @@ export default function SchoolSetupScreen() {
         />
         <Text style={[styles.muted, { fontFamily: font('semibold') }]}>{t.partD.roleLabel}</Text>
         <View style={styles.wrapRow}>
-          {(['teacher', 'office', 'principal', 'owner'] as const).map((r) => (
+          {(['teacher', 'office', 'support', 'principal', 'owner'] as const).map((r) => (
             <SecondaryButton
               key={r}
               label={roleLabel(r)}

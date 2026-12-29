@@ -77,6 +77,7 @@ export async function clearPendingSubmission(sectionId: string, date: SchoolDate
 interface AppContextValue {
   api: SchoolChapterApiClient;
   session: DemoPersona | null;
+  availableContexts: ('staff' | 'family')[];
   actor: ActorContext | null;
   deviceId: string;
   demoDate: SchoolDate;
@@ -86,6 +87,7 @@ interface AppContextValue {
   refreshVersion: number;
   signIn: (persona: DemoPersona, token?: string) => void;
   signInWithToken: (token: string, session: DemoPersona) => Promise<void>;
+  switchWorkspace: (targetContext: 'staff' | 'family') => Promise<DemoPersona>;
   signOut: () => void;
   signOutAllDevices: () => Promise<void>;
   triggerRefresh: () => void;
@@ -108,6 +110,7 @@ export function AppProvider({
   const api = apiRef.current;
 
   const [session, setSession] = useState<DemoPersona | null>(null);
+  const [availableContexts, setAvailableContexts] = useState<('staff' | 'family')[]>([]);
   const [deviceId, setDeviceId] = useState<string>('mobile-device-1');
   const [demoDate, setDemoDate] = useState<SchoolDate>(DEFAULT_DEMO_DATE);
   const [includeFortyStudents, setIncludeFortyStudents] = useState(false);
@@ -146,6 +149,7 @@ export function AppProvider({
         try {
           const me = await api.getMe();
           setSession(me.session);
+          setAvailableContexts(me.availableContexts ?? [me.session.context]);
           setLanguage(me.session.preferredLanguage);
         } catch {
           // Expired or revoked session: clear stored token cleanly.
@@ -164,9 +168,24 @@ export function AppProvider({
       await setSecureItem(SECURE_TOKEN_KEY, token).catch(() => undefined);
       setSession(nextSession);
       setLanguage(nextSession.preferredLanguage);
+      try {
+        const me = await api.getMe();
+        setAvailableContexts(me.availableContexts ?? [nextSession.context]);
+      } catch {
+        setAvailableContexts([nextSession.context]);
+      }
       setRefreshVersion((v) => v + 1);
     },
     [api, setLanguage],
+  );
+
+  const switchWorkspace = useCallback(
+    async (targetContext: 'staff' | 'family'): Promise<DemoPersona> => {
+      const res = await api.switchContext({ targetContext, deviceId });
+      await signInWithToken(res.token, res.session);
+      return res.session;
+    },
+    [api, deviceId, signInWithToken],
   );
 
   const signIn = useCallback(
@@ -176,6 +195,7 @@ export function AppProvider({
         void setSecureItem(SECURE_TOKEN_KEY, token).catch(() => undefined);
       }
       setSession(persona);
+      setAvailableContexts([persona.context]);
       setLanguage(persona.preferredLanguage);
       setRefreshVersion((v) => v + 1);
     },
@@ -189,6 +209,7 @@ export function AppProvider({
     api.setAuthToken(null);
     void deleteSecureItem(SECURE_TOKEN_KEY).catch(() => undefined);
     setSession(null);
+    setAvailableContexts([]);
     setRefreshVersion((v) => v + 1);
   }, [api]);
 
@@ -199,6 +220,7 @@ export function AppProvider({
     api.setAuthToken(null);
     await deleteSecureItem(SECURE_TOKEN_KEY).catch(() => undefined);
     setSession(null);
+    setAvailableContexts([]);
     setRefreshVersion((v) => v + 1);
   }, [api]);
 
@@ -243,6 +265,7 @@ export function AppProvider({
     () => ({
       api,
       session,
+      availableContexts,
       actor,
       deviceId,
       demoDate,
@@ -252,6 +275,7 @@ export function AppProvider({
       refreshVersion,
       signIn,
       signInWithToken,
+      switchWorkspace,
       signOut,
       signOutAllDevices,
       triggerRefresh,
@@ -262,6 +286,7 @@ export function AppProvider({
     [
       api,
       session,
+      availableContexts,
       actor,
       deviceId,
       demoDate,
@@ -271,6 +296,7 @@ export function AppProvider({
       refreshVersion,
       signIn,
       signInWithToken,
+      switchWorkspace,
       signOut,
       signOutAllDevices,
       triggerRefresh,

@@ -46,6 +46,7 @@ import {
   formatMarkOutcomeLabel,
   formatNoticeTypeLabel,
   formatPaymentModeLabel,
+  printOrOpenHtmlDocument,
   shareOrDownloadTextDocument,
   triggerLightHaptic,
   triggerSuccessHaptic,
@@ -108,6 +109,7 @@ export default function ParentHomeScreen() {
     title: string;
     fileName: string;
     content: string;
+    htmlContent?: string;
   } | null>(null);
 
   const defaultTomorrow = addDaysToSchoolDate(demoDate, 1);
@@ -275,6 +277,7 @@ export default function ParentHomeScreen() {
         title: t.partD.downloadReceiptBtn,
         fileName: res.fileName,
         content: res.textContent,
+        htmlContent: res.htmlContent,
       });
     } catch (err) {
       setSaveError({
@@ -293,6 +296,7 @@ export default function ParentHomeScreen() {
         title: t.partD.downloadReportCardBtn,
         fileName: res.fileName,
         content: res.textContent,
+        htmlContent: res.htmlContent,
       });
     } catch (err) {
       setSaveError({
@@ -1074,6 +1078,16 @@ export default function ParentHomeScreen() {
               icon="share-outline"
               onPress={() => void handleShareDoc()}
             />
+            {docViewer.htmlContent ? (
+              <SecondaryButton
+                label={t.task4.printOrPdfBtn}
+                icon="print-outline"
+                tone="soft"
+                onPress={() => {
+                  if (docViewer.htmlContent) printOrOpenHtmlDocument(docViewer.htmlContent);
+                }}
+              />
+            ) : null}
           </>
         ) : null}
       </BottomSheet>
