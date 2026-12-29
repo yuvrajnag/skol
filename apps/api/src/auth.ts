@@ -139,45 +139,85 @@ export function normalizeMobile(input: string): string {
   return digits;
 }
 
-export function createInitialAuthState(ds: SchoolDataset): AuthStoreState {
-  const staffDefaultHash = hashPassword('Staff@2027');
-  const jaiHash = hashPassword('Jai@2027');
-  const diyaTempHash = hashPassword('Diya@2027');
+export function isLocalhostIp(ip?: string | null): boolean {
+  if (!ip) return false;
+  const cleaned = ip.trim().toLowerCase();
+  return (
+    cleaned === '127.0.0.1' ||
+    cleaned === '::1' ||
+    cleaned === '::ffff:127.0.0.1' ||
+    cleaned === 'localhost'
+  );
+}
+
+export function isDevRequestAuthorized(args: {
+  allowDev: boolean;
+  devAccessSecret?: string;
+  clientIp?: string | null;
+  providedSecret?: string | null;
+}): { allowed: boolean; code?: 'DEV_MODE_DISABLED' | 'DEV_ACCESS_FORBIDDEN' } {
+  if (!args.allowDev) {
+    return { allowed: false, code: 'DEV_MODE_DISABLED' };
+  }
+  if (isLocalhostIp(args.clientIp)) {
+    return { allowed: true };
+  }
+  const expected = args.devAccessSecret?.trim();
+  const provided = args.providedSecret?.trim();
+  if (expected && provided) {
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(provided, 'utf8');
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return { allowed: true };
+    }
+  }
+  return { allowed: false, code: 'DEV_ACCESS_FORBIDDEN' };
+}
+
+export function createInitialAuthState(
+  ds: SchoolDataset,
+  options?: { allowDev?: boolean },
+): AuthStoreState {
+  const allowDev = options?.allowDev ?? process.env.ALLOW_DEV === 'true';
+  const staffDefaultHash = allowDev ? hashPassword('Staff@2027') : undefined;
+  const jaiHash = allowDev ? hashPassword('Jai@2027') : undefined;
+  const diyaTempHash = allowDev ? hashPassword('Diya@2027') : undefined;
+  const seededTrusted = allowDev ? ['dev-seeded-device'] : [];
 
   const credentials: AccountCredentialRecord[] = [
-    // Staff accounts (mobile + password + OTP on new device)
+    // Staff accounts (NEVER seed default passwords outside explicit ALLOW_DEV=true!)
     {
       personId: LAKEVIEW_IDS.personAnita,
       mobileNumber: '9876500101',
-      passwordHash: staffDefaultHash,
+      ...(staffDefaultHash ? { passwordHash: staffDefaultHash } : {}),
       mustChangePassword: false,
       failedAttempts: 0,
-      trustedDeviceIds: ['dev-seeded-device'],
+      trustedDeviceIds: [...seededTrusted],
     },
     {
       personId: LAKEVIEW_IDS.personRDas,
       mobileNumber: '9876500102',
-      passwordHash: staffDefaultHash,
+      ...(staffDefaultHash ? { passwordHash: staffDefaultHash } : {}),
       mustChangePassword: false,
       failedAttempts: 0,
       consentAcceptedAt: '2027-06-01T04:00:00.000Z',
-      trustedDeviceIds: ['dev-seeded-device'],
+      trustedDeviceIds: [...seededTrusted],
     },
     {
       personId: LAKEVIEW_IDS.personPrincipalMadhapur,
       mobileNumber: '9876500103',
-      passwordHash: staffDefaultHash,
+      ...(staffDefaultHash ? { passwordHash: staffDefaultHash } : {}),
       mustChangePassword: false,
       failedAttempts: 0,
-      trustedDeviceIds: ['dev-seeded-device'],
+      trustedDeviceIds: [...seededTrusted],
     },
     {
       personId: LAKEVIEW_IDS.personOwner,
       mobileNumber: '9876500104',
-      passwordHash: staffDefaultHash,
+      ...(staffDefaultHash ? { passwordHash: staffDefaultHash } : {}),
       mustChangePassword: false,
       failedAttempts: 0,
-      trustedDeviceIds: ['dev-seeded-device'],
+      trustedDeviceIds: [...seededTrusted],
     },
     // Parent accounts (mobile + OTP; S. Rao starts without consent so first sign-in records it!)
     {
@@ -187,17 +227,17 @@ export function createInitialAuthState(ds: SchoolDataset): AuthStoreState {
       failedAttempts: 0,
       trustedDeviceIds: [],
     },
-    // Student accounts (schoolCode + admissionId + password; Diya starts with temp password requiring change)
+    // Student accounts (schoolCode + admissionId + password; no default passwords outside dev)
     {
       personId: LAKEVIEW_IDS.personStudentJai,
-      passwordHash: jaiHash,
+      ...(jaiHash ? { passwordHash: jaiHash } : {}),
       mustChangePassword: false,
       failedAttempts: 0,
       trustedDeviceIds: [],
     },
     {
       personId: LAKEVIEW_IDS.personStudentDiya,
-      passwordHash: diyaTempHash,
+      ...(diyaTempHash ? { passwordHash: diyaTempHash } : {}),
       mustChangePassword: true,
       failedAttempts: 0,
       trustedDeviceIds: [],

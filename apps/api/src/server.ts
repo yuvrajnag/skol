@@ -34,6 +34,7 @@ import { z } from 'zod';
 import {
   extractBearerToken,
   hasRejectedActorHeaders,
+  isDevRequestAuthorized,
   resolveSessionActor,
 } from './auth';
 import { handleAuthenticatedAuthRoute, handlePublicAuthRoute } from './authRoutes';
@@ -109,7 +110,7 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-dev-secret',
   });
   res.end(body);
 }
@@ -197,6 +198,9 @@ export interface ApiServerOptions {
   store: JsonFileStore;
   now?: () => string;
   enableNoticeTimer?: boolean;
+  allowDev?: boolean;
+  devAccessSecret?: string;
+  getClientIp?: (req: IncomingMessage) => string;
 }
 
 export function createApiServer(options: ApiServerOptions): {
@@ -205,6 +209,9 @@ export function createApiServer(options: ApiServerOptions): {
 } {
   const { store } = options;
   const nowFn = options.now ?? (() => new Date().toISOString());
+  const allowDev = options.allowDev ?? process.env.ALLOW_DEV === 'true';
+  const devAccessSecret = options.devAccessSecret ?? process.env.DEV_ACCESS_SECRET;
+  const getClientIp = options.getClientIp ?? ((req: IncomingMessage) => req.socket.remoteAddress ?? '');
 
   // Automatically dispatch queued notices once their 5-minute window elapses.
   let timer: NodeJS.Timeout | null = null;
@@ -239,7 +246,15 @@ export function createApiServer(options: ApiServerOptions): {
         return;
       }
 
-      // Public authentication routes (Student login, Parent OTP, Staff login/OTP/invite, dev-login in non-prod)
+      const devAuth = isDevRequestAuthorized({
+        allowDev,
+        devAccessSecret,
+        clientIp: getClientIp(req),
+        providedSecret:
+          typeof req.headers['x-dev-secret'] === 'string' ? req.headers['x-dev-secret'] : undefined,
+      });
+
+      // Public authentication routes (Student login, Parent OTP, Staff login/OTP/invite, gated dev-login)
       if (pathname.startsWith('/auth/')) {
         const publicAuth = await handlePublicAuthRoute({
           method,
@@ -247,6 +262,7 @@ export function createApiServer(options: ApiServerOptions): {
           store,
           now: nowFn(),
           readBody: () => readJsonBody(req),
+          devAuth,
         });
         if (publicAuth.handled) {
           sendJson(res, publicAuth.status ?? 200, publicAuth.payload ?? {});
@@ -266,8 +282,15 @@ export function createApiServer(options: ApiServerOptions): {
         return;
       }
 
-      // Fictional demo personas list for sign-in (NO school figures)
+      // Fictional demo personas list for sign-in (ONLY when ALLOW_DEV=true + localhost/secret)
       if (method === 'GET' && pathname === '/demo/people') {
+        if (!devAuth.allowed) {
+          sendJson(res, 403, {
+            error: 'Demo personas endpoint is disabled outside local dev mode.',
+            code: devAuth.code ?? 'DEV_MODE_DISABLED',
+          });
+          return;
+        }
         const contextParam = url.searchParams.get('context');
         const parsed = WorkspaceContextSchema.safeParse(contextParam);
         if (!parsed.success) {
@@ -281,7 +304,20 @@ export function createApiServer(options: ApiServerOptions): {
         return;
       }
 
-      // Development-only helpers (fictional data server for Milestone 1)
+      // Development-only helpers (STRICTLY gated by ALLOW_DEV=true + localhost or x-dev-secret!)
+      if (pathname.startsWith('/dev/')) {
+        if (!devAuth.allowed) {
+          sendJson(res, 403, {
+            error:
+              devAuth.code === 'DEV_MODE_DISABLED'
+                ? 'Dev routes are disabled. Set ALLOW_DEV=true for local development.'
+                : 'Dev routes only accept requests from localhost or with a valid x-dev-secret header.',
+            code: devAuth.code ?? 'DEV_MODE_DISABLED',
+          });
+          return;
+        }
+      }
+
       if (method === 'POST' && pathname === '/dev/reset') {
         const raw = await readJsonBody(req);
         const body = ResetBodySchema.parse(raw);

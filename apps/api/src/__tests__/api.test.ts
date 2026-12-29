@@ -30,11 +30,12 @@ let ownerHeaders: Record<string, string>;
 
 beforeEach(async () => {
   currentNow = '2027-07-12T03:45:00.000Z';
-  const store = new JsonFileStore(null); // in-memory for isolated tests
+  const store = new JsonFileStore(null, null, { allowDev: true }); // in-memory for isolated tests
   const { server, stopTimer } = createApiServer({
     store,
     now: () => currentNow,
     enableNoticeTimer: false,
+    allowDev: true,
   });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));

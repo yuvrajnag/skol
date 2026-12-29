@@ -62,10 +62,16 @@ export class JsonFileStore {
   private state: PersistedApiState;
   private readonly filePath: string | null;
   private pgAdapter: PrismaPostgresAdapter | null = null;
+  private readonly allowDev: boolean;
 
-  constructor(filePath: string | null, pgAdapter?: PrismaPostgresAdapter | null) {
+  constructor(
+    filePath: string | null,
+    pgAdapter?: PrismaPostgresAdapter | null,
+    options?: { allowDev?: boolean },
+  ) {
     this.filePath = filePath;
     this.pgAdapter = pgAdapter ?? null;
+    this.allowDev = options?.allowDev ?? process.env.ALLOW_DEV === 'true';
     this.state = this.loadOrSeed();
   }
 
@@ -93,7 +99,7 @@ export class JsonFileStore {
       dataset,
       modules: createLakeviewModulesSeed(demoDate),
       extended: createExtendedModulesSeed(demoDate),
-      auth: createInitialAuthState(dataset),
+      auth: createInitialAuthState(dataset, { allowDev: this.allowDev }),
       uploadedFiles: [],
       deletionRequests: [],
       pushTokens: [],
@@ -110,7 +116,7 @@ export class JsonFileStore {
             parsed.modules.examSheets = createLakeviewModulesSeed(parsed.demoDate).examSheets;
           }
           if (!parsed.auth) {
-            parsed.auth = createInitialAuthState(parsed.dataset);
+            parsed.auth = createInitialAuthState(parsed.dataset, { allowDev: this.allowDev });
           }
           if (!parsed.uploadedFiles) parsed.uploadedFiles = [];
           if (!parsed.deletionRequests) parsed.deletionRequests = [];

@@ -8,11 +8,12 @@ let baseUrl = '';
 let closeServer: () => Promise<void>;
 
 beforeEach(async () => {
-  const store = new JsonFileStore(null);
+  const store = new JsonFileStore(null, null, { allowDev: true });
   const { server, stopTimer } = createApiServer({
     store,
     now: () => '2027-07-12T04:00:00.000Z',
     enableNoticeTimer: false,
+    allowDev: true,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const addr = server.address() as AddressInfo;

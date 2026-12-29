@@ -18,6 +18,7 @@ import {
 import { z } from 'zod';
 import { hashPassword, normalizeMobile } from './auth';
 import type { ModuleRouteResult } from './moduleRoutes';
+import { assertCanAccessSectionOrBranch } from './routePermissions';
 import type { JsonFileStore } from './store';
 
 const CreateStudentBody = z.object({
@@ -847,6 +848,18 @@ export async function handlePartDRoute(args: {
 
     let basePeriods = mod.timetable;
     if (requestedSectionId) {
+      const targetSec = ds.sections.find((s) => s.id === requestedSectionId);
+      if (!targetSec) return { handled: true, status: 404, payload: { error: 'Section not found' } };
+      assertCanAccessSectionOrBranch(
+        ds,
+        actor,
+        {
+          organisationId: targetSec.organisationId,
+          branchId: targetSec.branchId,
+          sectionId: targetSec.id,
+        },
+        date,
+      );
       basePeriods = mod.timetable.filter((p) => p.sectionId === requestedSectionId);
     } else if (actor.activeRole === 'teacher') {
       basePeriods = mod.timetable.filter(
@@ -858,6 +871,20 @@ export async function handlePartDRoute(args: {
         ? ds.enrolments.find((e) => e.studentId === st.id && e.status === 'active')
         : undefined;
       basePeriods = enr ? mod.timetable.filter((p) => p.sectionId === enr.sectionId) : [];
+    } else if (actor.activeRole === 'guardian') {
+      const linkedIds = ds.guardianLinks
+        .filter((l) => l.guardianPersonId === actor.personId && l.active && l.verified)
+        .map((l) => l.studentId);
+      const allowedSecs = new Set(
+        ds.enrolments
+          .filter((e) => linkedIds.includes(e.studentId) && e.status === 'active')
+          .map((e) => e.sectionId),
+      );
+      basePeriods = mod.timetable.filter((p) => allowedSecs.has(p.sectionId));
+    } else if (actor.activeRole === 'office' || actor.activeRole === 'principal') {
+      basePeriods = mod.timetable.filter(
+        (p) => !actor.activeBranchId || p.branchId === actor.activeBranchId,
+      );
     }
 
     const sorted = [...basePeriods].sort((a, b) => a.periodNumber - b.periodNumber);
@@ -998,6 +1025,12 @@ export async function handlePartDRoute(args: {
     const body = FileUploadBody.parse(await readBody());
     const section = ds.sections.find((s) => s.id === body.sectionId);
     if (!section) return { handled: true, status: 404, payload: { error: 'Section not found' } };
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      { organisationId: section.organisationId, branchId: section.branchId, sectionId: section.id },
+      date,
+    );
 
     const byteSize = Buffer.byteLength(body.contentBase64, 'base64');
     if (byteSize > 5 * 1024 * 1024) {
@@ -1071,12 +1104,20 @@ export async function handlePartDRoute(args: {
   const fileGetMatch = /^\/extended\/files\/([^/]+)$/.exec(pathname);
   if (method === 'GET' && fileGetMatch) {
     const fileId = decodeURIComponent(fileGetMatch[1]!);
-    const file = store
-      .getUploadedFiles()
-      .find((f) => f.id === fileId && f.organisationId === actor.organisationId);
+    const file = store.getUploadedFiles().find((f) => f.id === fileId);
     if (!file) {
       return { handled: true, status: 404, payload: { error: 'File not found' } };
     }
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      {
+        organisationId: file.organisationId,
+        branchId: file.branchId,
+        sectionId: file.sectionId,
+      },
+      date,
+    );
     const textPreview = file.mimeType.startsWith('text/')
       ? Buffer.from(file.contentBase64, 'base64').toString('utf8')
       : undefined;
@@ -1135,6 +1176,9 @@ export async function handlePartDRoute(args: {
 
   const rcptDownMatch = /^\/family\/receipts\/([^/]+)\/download$/.exec(pathname);
   if (method === 'GET' && rcptDownMatch) {
+    if (actor.activeRole === 'student') {
+      throw new AccessDeniedError('Fee receipts are visible only to guardians and authorized staff.');
+    }
     const receiptId = decodeURIComponent(rcptDownMatch[1]!);
     const receipt = mod.feeReceipts.find((r) => r.id === receiptId);
     if (!receipt) return { handled: true, status: 404, payload: { error: 'Receipt not found' } };

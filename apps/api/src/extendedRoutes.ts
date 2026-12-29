@@ -20,6 +20,7 @@ import {
 } from '@schoolchapter/domain';
 import { z } from 'zod';
 import { ModuleRouteResult } from './moduleRoutes';
+import { assertCanAccessSectionOrBranch, assertCanAccessStudentLesson } from './routePermissions';
 import { JsonFileStore } from './store';
 
 const CalendarRespondBody = z.object({
@@ -171,6 +172,14 @@ export async function handleExtendedModuleRoute(args: {
       throw new AccessDeniedError('Only a parent or guardian can RSVP or give consent.');
     }
     const eventId = decodeURIComponent(calRespMatch[1]!);
+    const ev = ext.calendarEvents.find((e) => e.id === eventId);
+    if (!ev) return { handled: true, status: 404, payload: { error: 'Calendar event not found' } };
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      { organisationId: ev.organisationId, branchId: ev.branchId },
+      date,
+    );
     const body = CalendarRespondBody.parse(await readBody());
     const nextExt = respondToCalendarEvent(ext, {
       eventId,
@@ -184,7 +193,7 @@ export async function handleExtendedModuleRoute(args: {
   // Digital homework submission or teacher feedback
   if (method === 'POST' && pathname === '/extended/homework/submit') {
     const body = HomeworkSubmitBody.parse(await readBody());
-    assertCanViewStudent(ds, actor, body.studentId, date);
+    assertCanAccessStudentLesson(ds, mod, actor, body.studentId, body.lessonPostId, date);
     const res = upsertHomeworkSubmission(ext, {
       organisationId: actor.organisationId,
       lessonPostId: body.lessonPostId,
@@ -204,6 +213,18 @@ export async function handleExtendedModuleRoute(args: {
   if (method === 'POST' && albumRemMatch) {
     if (actor.activeRole !== 'guardian') throw new AccessDeniedError();
     const albumId = decodeURIComponent(albumRemMatch[1]!);
+    const album = ext.photoAlbums.find((a) => a.id === albumId);
+    if (!album) return { handled: true, status: 404, payload: { error: 'Photo album not found' } };
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      {
+        organisationId: album.organisationId,
+        branchId: album.branchId,
+        sectionId: album.sectionId,
+      },
+      date,
+    );
     const nextExt = requestPhotoRemoval(ext, { albumId, personId: actor.personId });
     store.updateExtended(nextExt);
     return { handled: true, status: 200, payload: { ok: true } };
@@ -333,7 +354,14 @@ export async function handleExtendedModuleRoute(args: {
   if (method === 'POST' && pathname === '/extended/resources') {
     if (actor.activeContext !== 'staff') throw new AccessDeniedError();
     const body = ResourceAddBody.parse(await readBody());
-    const section = ds.sections.find((s) => s.id === body.sectionId)!;
+    const section = ds.sections.find((s) => s.id === body.sectionId);
+    if (!section) return { handled: true, status: 404, payload: { error: 'Section not found' } };
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      { organisationId: section.organisationId, branchId: section.branchId, sectionId: section.id },
+      date,
+    );
     const res = addStudyResource(ext, {
       organisationId: actor.organisationId,
       branchId: section.branchId,

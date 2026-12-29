@@ -34,6 +34,7 @@ import {
   upsertExamMark,
 } from '@schoolchapter/domain';
 import { z } from 'zod';
+import { assertCanAccessStudentLesson } from './routePermissions';
 import { JsonFileStore } from './store';
 
 const PublishLessonBody = z.object({
@@ -283,7 +284,7 @@ export async function handleSchoolModuleRoute(args: {
   // Student or guardian toggles homework self-reported done
   if (method === 'POST' && pathname === '/family/homework/toggle') {
     const body = HomeworkToggleBody.parse(await readBody());
-    assertCanViewStudent(ds, actor, body.studentId, date);
+    assertCanAccessStudentLesson(ds, mod, actor, body.studentId, body.lessonPostId, date);
     if (actor.activeRole === 'student') {
       const own = getOwnStudentIdForStudentActor(ds, actor);
       if (own !== body.studentId) throw new AccessDeniedError();

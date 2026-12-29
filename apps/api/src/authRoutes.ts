@@ -86,18 +86,15 @@ const PushTokenBody = z.object({
   platform: z.enum(['android', 'ios', 'web']).default('android'),
 });
 
-function isDevMode(): boolean {
-  return process.env.NODE_ENV !== 'production';
-}
-
 export async function handlePublicAuthRoute(args: {
   method: string;
   pathname: string;
   store: JsonFileStore;
   now: string;
   readBody: () => Promise<unknown>;
+  devAuth: { allowed: boolean; code?: 'DEV_MODE_DISABLED' | 'DEV_ACCESS_FORBIDDEN' };
 }): Promise<ModuleRouteResult> {
-  const { method, pathname, store, now, readBody } = args;
+  const { method, pathname, store, now, readBody, devAuth } = args;
   const ds = store.getDataset();
   const auth = store.getAuth();
 
@@ -224,7 +221,7 @@ export async function handlePublicAuthRoute(args: {
       };
     }
 
-    const code = isDevMode() ? DEV_FAKE_OTP_CODE : String(crypto.randomInt(100000, 999999));
+    const code = devAuth.allowed ? DEV_FAKE_OTP_CODE : String(crypto.randomInt(100000, 999999));
     const expiresAt = new Date(Date.parse(now) + OTP_TTL_MINUTES * 60_000).toISOString();
     const challenge = {
       id: `otp_${crypto.randomBytes(6).toString('hex')}`,
@@ -247,7 +244,7 @@ export async function handlePublicAuthRoute(args: {
       payload: {
         ok: true,
         requiresConsent,
-        ...(isDevMode() ? { devOtpCode: code } : {}),
+        ...(devAuth.allowed ? { devOtpCode: code } : {}),
       },
     };
   }
@@ -411,7 +408,7 @@ export async function handlePublicAuthRoute(args: {
 
     // Require OTP on an untrusted / new device
     if (!cred.trustedDeviceIds.includes(body.deviceId)) {
-      const code = isDevMode() ? DEV_FAKE_OTP_CODE : String(crypto.randomInt(100000, 999999));
+      const code = devAuth.allowed ? DEV_FAKE_OTP_CODE : String(crypto.randomInt(100000, 999999));
       const expiresAt = new Date(Date.parse(now) + OTP_TTL_MINUTES * 60_000).toISOString();
       const challenge = {
         id: `otp_${crypto.randomBytes(6).toString('hex')}`,
@@ -433,7 +430,7 @@ export async function handlePublicAuthRoute(args: {
         status: 200,
         payload: {
           requiresDeviceOtp: true,
-          ...(isDevMode() ? { devOtpCode: code } : {}),
+          ...(devAuth.allowed ? { devOtpCode: code } : {}),
         },
       };
     }
@@ -613,13 +610,19 @@ export async function handlePublicAuthRoute(args: {
     };
   }
 
-  // 4. Development-only quick login (issues a real Bearer session token; disabled in production!)
+  // 4. Development-only quick login (OFF unless ALLOW_DEV=true AND localhost or matching x-dev-secret!)
   if (method === 'POST' && pathname === '/auth/dev-login') {
-    if (!isDevMode()) {
+    if (!devAuth.allowed) {
       return {
         handled: true,
-        status: 404,
-        payload: { error: 'Not found' },
+        status: 403,
+        payload: {
+          error:
+            devAuth.code === 'DEV_MODE_DISABLED'
+              ? 'Dev login is disabled. Set ALLOW_DEV=true for local development.'
+              : 'Dev login only accepts requests from localhost or with a valid x-dev-secret header.',
+          code: devAuth.code ?? 'DEV_MODE_DISABLED',
+        },
       };
     }
     const body = DevLoginBody.parse(await readBody());
