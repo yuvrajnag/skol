@@ -8,53 +8,25 @@ let baseUrl = '';
 let closeServer: () => Promise<void>;
 let currentNow = '2027-07-12T03:45:00.000Z';
 
-function headersFor(actor: {
-  personId: string;
-  role: string;
-  context: string;
-  branchId?: string;
-}): Record<string, string> {
+async function loginHeaders(personId: string, context: 'staff' | 'family'): Promise<Record<string, string>> {
+  const res = await fetch(`${baseUrl}/auth/dev-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ personId, context, deviceId: 'api-test-device' }),
+  });
+  if (!res.ok) throw new Error(`dev-login failed for ${personId}: ${res.status}`);
+  const json = (await res.json()) as { token: string };
   return {
     'Content-Type': 'application/json',
-    'x-org-id': LAKEVIEW_IDS.org,
-    'x-actor-person-id': actor.personId,
-    'x-actor-role': actor.role,
-    'x-actor-context': actor.context,
-    ...(actor.branchId ? { 'x-actor-branch-id': actor.branchId } : {}),
+    Authorization: `Bearer ${json.token}`,
   };
 }
 
-const anitaHeaders = headersFor({
-  personId: LAKEVIEW_IDS.personAnita,
-  role: 'teacher',
-  context: 'staff',
-  branchId: LAKEVIEW_IDS.branchMadhapur,
-});
-
-const sRaoHeaders = headersFor({
-  personId: LAKEVIEW_IDS.personSRao,
-  role: 'guardian',
-  context: 'family',
-});
-
-const jaiStudentHeaders = headersFor({
-  personId: LAKEVIEW_IDS.personStudentJai,
-  role: 'student',
-  context: 'family',
-});
-
-const rDasOfficeHeaders = headersFor({
-  personId: LAKEVIEW_IDS.personRDas,
-  role: 'office',
-  context: 'staff',
-  branchId: LAKEVIEW_IDS.branchMadhapur,
-});
-
-const ownerHeaders = headersFor({
-  personId: LAKEVIEW_IDS.personOwner,
-  role: 'owner',
-  context: 'staff',
-});
+let anitaHeaders: Record<string, string>;
+let sRaoHeaders: Record<string, string>;
+let jaiStudentHeaders: Record<string, string>;
+let rDasOfficeHeaders: Record<string, string>;
+let ownerHeaders: Record<string, string>;
 
 beforeEach(async () => {
   currentNow = '2027-07-12T03:45:00.000Z';
@@ -73,6 +45,12 @@ beforeEach(async () => {
       stopTimer();
       server.close(() => resolve());
     });
+
+  anitaHeaders = await loginHeaders(LAKEVIEW_IDS.personAnita, 'staff');
+  sRaoHeaders = await loginHeaders(LAKEVIEW_IDS.personSRao, 'family');
+  jaiStudentHeaders = await loginHeaders(LAKEVIEW_IDS.personStudentJai, 'family');
+  rDasOfficeHeaders = await loginHeaders(LAKEVIEW_IDS.personRDas, 'staff');
+  ownerHeaders = await loginHeaders(LAKEVIEW_IDS.personOwner, 'staff');
 });
 
 afterEach(async () => {

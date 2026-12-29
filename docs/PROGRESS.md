@@ -30,9 +30,15 @@ Last updated: 2026-12-29
 
 ---
 
+### Part C — Real Accounts & PostgreSQL Database *(Complete)*
+- [x] **C1–C3: Reject `x-actor-*` headers, Real Bearer Auth, Scrypt Hashing, Lockout, Secure Storage, Sign-Out All Devices, Parental Consent Gate, Fake Dev OTP & Prisma PostgreSQL Schema**
+  - *Details:* Server strictly rejects `x-actor-*` / `x-org-id` headers (HTTP 403 `REJECTED_ACTOR_HEADERS`). Implemented scrypt password hashing (`N=16384`, random salt, `timingSafeEqual`), 5-try brute-force lockout (15 min, HTTP 423), SHA-256 hashed Bearer session tokens stored in `expo-secure-store`, **Sign out on all devices**, **Change password**, **Privacy policy**, and **Account deletion request**. Implemented all 3 real sign-in flows: Student (`schoolCode` + `admissionId` + password, forced temp password change, office reset, and DPDP under-18 parental consent gate), Parent (mobile + fake dev OTP + first-sign-in parental consent), and Staff (office invitation + mobile/password + new-device OTP). Demo quick-pickers are compiled out when `!__DEV__` and call `/auth/dev-login` (disabled in `NODE_ENV=production`). Expanded `apps/api/prisma/schema.prisma` for full PostgreSQL deployment (validated & Prisma Client generated) with `PrismaPostgresAdapter`, `docker-compose.yml`, and `.env.example` targeting Mumbai (`ap-south-1` / `Asia/Kolkata`).
+  - *Verified how:* `apps/api/src/__tests__/auth.test.ts` (3 end-to-end suites covering header rejection, under-18 parental consent gate, parent OTP + consent, student temp password + forced change + office reset, staff new-device OTP, office invitations, 5-attempt lockout, and sign-out all devices), `npx prisma validate && npx prisma generate`, and full `npm run verify`.
+
+---
+
 ## In Progress
-- [ ] **Part C:** Real accounts & PostgreSQL/Prisma schema, Argon2/scrypt passwords, lockout, secure storage sessions, sign-out all devices, parental consent gate before under-18 student sign-in, fake dev OTP, remove `x-actor-*` headers & demo pickers from release.
-- [ ] **Part D:** Missing screens (Setup CRUD, Bulk CSV Import commit + error list, Timetable editor + week view, Exam & Fee builders, Calendar event creation & Study Library file upload/viewer, Monthly attendance history, Receipt & Report Card downloads, Push notifications dev-build setup, Change password, Real school Help contact, Privacy Policy, Account Deletion Request) + updated `BRIEF.md` audit table.
+- [ ] **Part D:** Missing screens (Setup CRUD, Bulk CSV Import commit + error list, Timetable editor + week view, Exam & Fee builders, Calendar event creation & Study Library file upload/viewer, Monthly attendance history, Receipt & Report Card downloads, Push notifications dev-build setup, updated `BRIEF.md` audit table).
 - [ ] **Part E:** Pre-release hardening (app icon & splash, EAS config, Play Data Safety & DPDP parental consent checklist, offline/slow-network verification, full English + Telugu screenshots of every screen).
 
 ---

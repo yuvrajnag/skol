@@ -4,11 +4,15 @@ import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useI18n } from '../i18n';
 import { useApp } from '../state/AppContext';
 import { COLORS, FONT_SIZES, LAYOUT, SPACING } from '../tokens';
+import { triggerSuccessHaptic } from '../utils/haptics';
 import { BottomSheet } from './BottomSheet';
-import { QuietButton, SecondaryButton } from './Buttons';
+import { PrimaryButton, QuietButton, SecondaryButton } from './Buttons';
+import { FormField, SurfaceCard } from './Cards';
+import { SaveErrorBanner } from './DatePickerField';
 
 /**
- * Single profile sheet holding Language, Sign out, and __DEV__-only developer controls.
+ * Single profile sheet holding Language, Change Password, Privacy Policy, Account Deletion Request,
+ * Sign out, Sign out on all devices, and __DEV__-only developer controls.
  * In release builds (__DEV__ === false), developer controls are completely unreachable.
  */
 export function ProfileSheet({
@@ -31,6 +35,7 @@ export function ProfileSheet({
     serverUrl,
     simulatedOffline,
     signOut,
+    signOutAllDevices,
     setServerUrl,
     setSimulatedOffline,
     triggerRefresh,
@@ -38,6 +43,19 @@ export function ProfileSheet({
 
   const [urlInput, setUrlInput] = useState(serverUrl);
   const [devMessage, setDevMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Change password expandable panel
+  const [showChangePw, setShowChangePw] = useState(false);
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Privacy & account deletion panels
+  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [showDeletion, setShowDeletion] = useState(false);
+  const [deletionReason, setDeletionReason] = useState('');
 
   useEffect(() => {
     setUrlInput(serverUrl);
@@ -47,6 +65,53 @@ export function ProfileSheet({
     signOut();
     onClose();
     onSignedOut();
+  };
+
+  const handleSignOutAll = async () => {
+    setSaveError(null);
+    try {
+      await signOutAllDevices();
+      triggerSuccessHaptic();
+      onClose();
+      onSignedOut();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (!currentPw || newPw.length < 8 || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await api.changePassword({ currentPassword: currentPw, newPassword: newPw });
+      triggerSuccessHaptic();
+      setCurrentPw('');
+      setNewPw('');
+      setShowChangePw(false);
+      setStatusMessage(t.signIn.passwordUpdatedMsg);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSubmitDeletion = async () => {
+    if (deletionReason.trim().length < 3 || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await api.requestAccountDeletion({ reason: deletionReason.trim() });
+      triggerSuccessHaptic();
+      setDeletionReason('');
+      setShowDeletion(false);
+      setStatusMessage(t.signIn.deletionRequestedMsg);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDispatchNotices = async () => {
@@ -93,6 +158,16 @@ export function ProfileSheet({
         </View>
       ) : null}
 
+      {saveError ? (
+        <SaveErrorBanner message={saveError} onDismiss={() => setSaveError(null)} />
+      ) : null}
+
+      {statusMessage ? (
+        <SurfaceCard tone="soft">
+          <Text style={[styles.devNote, { fontFamily: font('semibold') }]}>{statusMessage}</Text>
+        </SurfaceCard>
+      ) : null}
+
       <View style={styles.group}>
         <Text style={[styles.label, { fontFamily: font('semibold') }]}>{t.common.language}</Text>
         <View style={styles.langRow}>
@@ -114,12 +189,98 @@ export function ProfileSheet({
       </View>
 
       {session ? (
-        <SecondaryButton
-          label={t.common.signOut}
-          icon="log-out-outline"
-          onPress={handleSignOut}
-        />
+        <View style={styles.group}>
+          {session.role !== 'guardian' ? (
+            <>
+              <SecondaryButton
+                label={t.signIn.changePasswordBtn}
+                icon="key-outline"
+                onPress={() => setShowChangePw((v) => !v)}
+              />
+              {showChangePw ? (
+                <SurfaceCard tone="soft">
+                  <FormField
+                    label={t.signIn.currentPasswordLabel}
+                    value={currentPw}
+                    onChangeText={setCurrentPw}
+                    secureTextEntry
+                    autoCapitalize="none"
+                  />
+                  <FormField
+                    label={t.signIn.newPasswordLabel}
+                    value={newPw}
+                    onChangeText={setNewPw}
+                    secureTextEntry
+                    autoCapitalize="none"
+                  />
+                  <PrimaryButton
+                    label={t.signIn.changePasswordBtn}
+                    loading={saving}
+                    disabled={!currentPw || newPw.length < 8}
+                    onPress={() => void handleChangePassword()}
+                  />
+                </SurfaceCard>
+              ) : null}
+            </>
+          ) : null}
+
+          <SecondaryButton
+            label={t.common.signOut}
+            icon="log-out-outline"
+            onPress={handleSignOut}
+          />
+          <QuietButton
+            label={t.signIn.signOutAllDevicesBtn}
+            icon="phone-portrait-outline"
+            onPress={() => void handleSignOutAll()}
+          />
+        </View>
       ) : null}
+
+      <View style={styles.group}>
+        <QuietButton
+          label={t.signIn.privacyPolicyBtn}
+          icon="shield-checkmark-outline"
+          onPress={() => setShowPrivacy((v) => !v)}
+        />
+        {showPrivacy ? (
+          <SurfaceCard tone="soft">
+            <Text style={[styles.body, { fontFamily: font('regular') }]}>
+              {t.signIn.privacyPolicyBody}
+            </Text>
+          </SurfaceCard>
+        ) : null}
+
+        {session ? (
+          <>
+            <QuietButton
+              label={t.signIn.deleteAccountBtn}
+              icon="trash-outline"
+              onPress={() => setShowDeletion((v) => !v)}
+            />
+            {showDeletion ? (
+              <SurfaceCard tone="soft">
+                <Text style={[styles.subtitle, { fontFamily: font('regular') }]}>
+                  {t.signIn.deleteAccountSub}
+                </Text>
+                <FormField
+                  label={t.teacher.reasonLabel}
+                  value={deletionReason}
+                  onChangeText={setDeletionReason}
+                  placeholder={t.signIn.deleteReasonPlaceholder}
+                  multiline
+                />
+                <PrimaryButton
+                  label={t.signIn.submitDeletionBtn}
+                  loading={saving}
+                  disabled={deletionReason.trim().length < 3}
+                  onPress={() => void handleSubmitDeletion()}
+                />
+              </SurfaceCard>
+            ) : null}
+          </>
+        ) : null}
+      </View>
 
       {__DEV__ ? (
         <View style={styles.devSection}>

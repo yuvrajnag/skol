@@ -2,13 +2,11 @@ import http, { IncomingMessage, ServerResponse } from 'node:http';
 import {
   AccessDeniedError,
   AcknowledgementActionSchema,
-  ActorContext,
   AttendanceStatusSchema,
   ConflictError,
   IdempotencyKeySchema,
   IncompleteMarkSheetError,
   LAKEVIEW_IDS,
-  RoleSchema,
   SchoolDate,
   SchoolDateSchema,
   WorkspaceContextSchema,
@@ -33,6 +31,12 @@ import {
   updateFollowUp,
 } from '@schoolchapter/domain';
 import { z } from 'zod';
+import {
+  extractBearerToken,
+  hasRejectedActorHeaders,
+  resolveSessionActor,
+} from './auth';
+import { handleAuthenticatedAuthRoute, handlePublicAuthRoute } from './authRoutes';
 import { handleExtendedModuleRoute } from './extendedRoutes';
 import { handleSchoolModuleRoute } from './moduleRoutes';
 import { JsonFileStore } from './store';
@@ -103,9 +107,8 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers':
-      'Content-Type, x-actor-person-id, x-actor-role, x-actor-context, x-actor-branch-id, x-org-id',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   });
   res.end(body);
 }
@@ -119,27 +122,6 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const text = Buffer.concat(chunks).toString('utf8').trim();
   if (!text) return {};
   return JSON.parse(text);
-}
-
-function parseActorHeaders(req: IncomingMessage): ActorContext | null {
-  const personId = req.headers['x-actor-person-id'];
-  const roleRaw = req.headers['x-actor-role'];
-  const contextRaw = req.headers['x-actor-context'];
-  const branchRaw = req.headers['x-actor-branch-id'];
-  const orgRaw = req.headers['x-org-id'];
-
-  if (typeof personId !== 'string' || !personId) return null;
-  const role = RoleSchema.safeParse(roleRaw);
-  const context = WorkspaceContextSchema.safeParse(contextRaw);
-  if (!role.success || !context.success) return null;
-
-  return {
-    organisationId: typeof orgRaw === 'string' && orgRaw ? orgRaw : LAKEVIEW_IDS.org,
-    personId,
-    activeRole: role.data,
-    activeContext: context.data,
-    activeBranchId: typeof branchRaw === 'string' && branchRaw ? branchRaw : undefined,
-  };
 }
 
 function getDemoPersonas(store: JsonFileStore, contextFilter: 'staff' | 'family'): DemoPersona[] {
@@ -247,6 +229,30 @@ export function createApiServer(options: ApiServerOptions): {
       // Opportunistically dispatch any due 5-min notices before serving reads.
       store.dispatchNotices(nowFn(), false);
 
+      // SECURITY: Always reject legacy trusted x-actor-* headers on every request!
+      if (hasRejectedActorHeaders(req)) {
+        sendJson(res, 403, {
+          error: 'Trusted actor headers are rejected. Sign in with a real session token.',
+          code: 'REJECTED_ACTOR_HEADERS',
+        });
+        return;
+      }
+
+      // Public authentication routes (Student login, Parent OTP, Staff login/OTP/invite, dev-login in non-prod)
+      if (pathname.startsWith('/auth/')) {
+        const publicAuth = await handlePublicAuthRoute({
+          method,
+          pathname,
+          store,
+          now: nowFn(),
+          readBody: () => readJsonBody(req),
+        });
+        if (publicAuth.handled) {
+          sendJson(res, publicAuth.status ?? 200, publicAuth.payload ?? {});
+          return;
+        }
+      }
+
       // Health & metadata (never exposes school figures!)
       if (method === 'GET' && pathname === '/health') {
         const state = store.getState();
@@ -301,10 +307,29 @@ export function createApiServer(options: ApiServerOptions): {
         return;
       }
 
-      // All endpoints below require a valid demo ActorContext header set
-      const actor = parseActorHeaders(req);
-      if (!actor) {
-        sendJson(res, 401, { error: 'Sign in required' });
+      // All endpoints below require a valid server-verified Bearer session token
+      const bearerToken = extractBearerToken(req);
+      const resolved = bearerToken
+        ? resolveSessionActor(store.getAuth(), bearerToken, nowFn())
+        : null;
+      if (!resolved) {
+        sendJson(res, 401, { error: 'Sign in required', code: 'UNAUTHORIZED' });
+        return;
+      }
+      const { actor, session } = resolved;
+
+      // Authenticated auth routes (me, change-password, logout, logout-all, invitations, student reset, deletion, push token)
+      const authedAuth = await handleAuthenticatedAuthRoute({
+        method,
+        pathname,
+        actor,
+        sessionId: session.id,
+        store,
+        now: nowFn(),
+        readBody: () => readJsonBody(req),
+      });
+      if (authedAuth.handled) {
+        sendJson(res, authedAuth.status ?? 200, authedAuth.payload ?? {});
         return;
       }
 

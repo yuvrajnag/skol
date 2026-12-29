@@ -19,6 +19,7 @@
     "@react-native-async-storage/async-storage": "*",
     "expo-constants": "*",
     "expo-haptics": "*",
+    "expo-secure-store": "*",
     "react": "*",
     "react-native": "*",
     "react-native-safe-area-context": "*",

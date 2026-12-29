@@ -22,6 +22,7 @@ export interface DemoPersona {
   context: 'staff' | 'family';
   branchId?: string;
   subtitle: string;
+  mustChangePassword?: boolean;
 }
 
 export interface ApiErrorInfo {
@@ -174,6 +175,7 @@ export interface LeadershipStudentDetailResponse {
 export class SchoolChapterApiClient {
   private baseUrl: string;
   private simulateOffline = false;
+  private authToken: string | null = null;
 
   constructor(baseUrl?: string) {
     this.baseUrl = (baseUrl ?? resolveDefaultApiUrl()).replace(/\/+$/, '');
@@ -187,6 +189,21 @@ export class SchoolChapterApiClient {
     this.baseUrl = url.trim().replace(/\/+$/, '');
   }
 
+  setAuthToken(token: string | null): void {
+    this.authToken = token;
+  }
+
+  getAuthToken(): string | null {
+    return this.authToken;
+  }
+
+  getAuthHeaders(): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      ...(this.authToken ? { Authorization: `Bearer ${this.authToken}` } : {}),
+    };
+  }
+
   setSimulateOffline(offline: boolean): void {
     this.simulateOffline = offline;
   }
@@ -198,7 +215,7 @@ export class SchoolChapterApiClient {
   private async request<T>(
     path: string,
     options: {
-      method?: 'GET' | 'POST';
+      method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
       actor?: ActorContext;
       body?: unknown;
     } = {},
@@ -212,18 +229,8 @@ export class SchoolChapterApiClient {
       });
     }
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (options.actor) {
-      headers['x-org-id'] = options.actor.organisationId;
-      headers['x-actor-person-id'] = options.actor.personId;
-      headers['x-actor-role'] = options.actor.activeRole;
-      headers['x-actor-context'] = options.actor.activeContext;
-      if (options.actor.activeBranchId) {
-        headers['x-actor-branch-id'] = options.actor.activeBranchId;
-      }
-    }
+    // Security: NEVER send x-actor-* headers. Use server-verified Bearer token only.
+    const headers = this.getAuthHeaders();
 
     let response: Response;
     try {
@@ -270,6 +277,114 @@ export class SchoolChapterApiClient {
     return this.request<{ demoDate: SchoolDate; people: DemoPersona[] }>(
       `/demo/people?context=${context}`,
     );
+  }
+
+  // Real authentication endpoints (Part C)
+  studentLogin(payload: {
+    schoolCode: string;
+    admissionId: string;
+    password: string;
+    deviceId: string;
+  }) {
+    return this.request<{
+      token: string;
+      mustChangePassword: boolean;
+      session: DemoPersona;
+    }>('/auth/student/login', { method: 'POST', body: payload });
+  }
+
+  parentRequestOtp(payload: { mobileNumber: string }) {
+    return this.request<{
+      ok: boolean;
+      requiresConsent: boolean;
+      devOtpCode?: string;
+    }>('/auth/parent/request-otp', { method: 'POST', body: payload });
+  }
+
+  parentVerifyOtp(payload: {
+    mobileNumber: string;
+    otp: string;
+    acceptConsent: boolean;
+    deviceId: string;
+  }) {
+    return this.request<{
+      token: string;
+      session: DemoPersona;
+      consentRecorded: boolean;
+    }>('/auth/parent/verify-otp', { method: 'POST', body: payload });
+  }
+
+  staffLogin(payload: { mobileNumber: string; password: string; deviceId: string }) {
+    return this.request<{
+      requiresDeviceOtp: boolean;
+      devOtpCode?: string;
+      token?: string;
+      mustChangePassword?: boolean;
+      session?: DemoPersona;
+    }>('/auth/staff/login', { method: 'POST', body: payload });
+  }
+
+  staffVerifyDeviceOtp(payload: { mobileNumber: string; otp: string; deviceId: string }) {
+    return this.request<{
+      token: string;
+      mustChangePassword: boolean;
+      session: DemoPersona;
+    }>('/auth/staff/verify-device-otp', { method: 'POST', body: payload });
+  }
+
+  staffAcceptInvite(payload: {
+    inviteCode: string;
+    mobileNumber: string;
+    password: string;
+    deviceId: string;
+  }) {
+    return this.request<{
+      token: string;
+      session: DemoPersona;
+    }>('/auth/staff/accept-invite', { method: 'POST', body: payload });
+  }
+
+  devLogin(payload: { personId: string; context: 'staff' | 'family'; deviceId: string }) {
+    return this.request<{
+      token: string;
+      session: DemoPersona;
+    }>('/auth/dev-login', { method: 'POST', body: payload });
+  }
+
+  getMe() {
+    return this.request<{ session: DemoPersona }>('/auth/me');
+  }
+
+  changePassword(payload: { currentPassword: string; newPassword: string }) {
+    return this.request<{ ok: boolean; mustChangePassword: boolean }>('/auth/change-password', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  logout() {
+    return this.request<{ ok: boolean }>('/auth/logout', { method: 'POST', body: {} });
+  }
+
+  logoutAllDevices() {
+    return this.request<{ ok: boolean; revokedCount: number }>('/auth/logout-all', {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  requestAccountDeletion(payload: { reason: string }) {
+    return this.request<{ request: { id: string; status: string } }>('/auth/deletion-request', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  registerPushToken(payload: { token: string; platform: 'android' | 'ios' | 'web' }) {
+    return this.request<{ ok: boolean }>('/auth/push-token', {
+      method: 'POST',
+      body: payload,
+    });
   }
 
   getTeacherSections(actor: ActorContext, date: SchoolDate) {

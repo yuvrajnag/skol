@@ -89,17 +89,9 @@ export function createExtendedApi(api: SchoolChapterApiClient) {
     path: string,
     opts: { method?: 'GET' | 'POST'; actor: ActorContext; body?: unknown },
   ): Promise<T> => {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'x-org-id': opts.actor.organisationId,
-      'x-actor-person-id': opts.actor.personId,
-      'x-actor-role': opts.actor.activeRole,
-      'x-actor-context': opts.actor.activeContext,
-      ...(opts.actor.activeBranchId ? { 'x-actor-branch-id': opts.actor.activeBranchId } : {}),
-    };
     const res = await fetch(`${api.getBaseUrl()}${path}`, {
       method: opts.method ?? 'GET',
-      headers,
+      headers: api.getAuthHeaders(),
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;

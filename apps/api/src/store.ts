@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -12,6 +13,38 @@ import {
   createLakeviewSeedData,
   dispatchDueNotices,
 } from '@schoolchapter/domain';
+import { AuthStoreState, createInitialAuthState } from './auth';
+import type { PrismaPostgresAdapter } from './prismaStore';
+
+export interface UploadedFileRecord {
+  id: string;
+  organisationId: string;
+  branchId?: string;
+  sectionId?: string;
+  kind: 'note' | 'pdf' | 'photo';
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  contentBase64: string;
+  uploadedByPersonId: string;
+  createdAt: string;
+}
+
+export interface DeletionRequestRecord {
+  id: string;
+  organisationId: string;
+  personId: string;
+  reason: string;
+  status: 'requested' | 'completed';
+  requestedAt: string;
+}
+
+export interface PushTokenRecord {
+  personId: string;
+  token: string;
+  platform: 'android' | 'ios' | 'web';
+  updatedAt: string;
+}
 
 export interface PersistedApiState {
   demoDate: SchoolDate;
@@ -19,15 +52,52 @@ export interface PersistedApiState {
   dataset: SchoolDataset;
   modules: SchoolModulesData;
   extended: ExtendedModulesData;
+  auth: AuthStoreState;
+  uploadedFiles: UploadedFileRecord[];
+  deletionRequests: DeletionRequestRecord[];
+  pushTokens: PushTokenRecord[];
 }
 
 export class JsonFileStore {
   private state: PersistedApiState;
   private readonly filePath: string | null;
+  private pgAdapter: PrismaPostgresAdapter | null = null;
 
-  constructor(filePath: string | null) {
+  constructor(filePath: string | null, pgAdapter?: PrismaPostgresAdapter | null) {
     this.filePath = filePath;
+    this.pgAdapter = pgAdapter ?? null;
     this.state = this.loadOrSeed();
+  }
+
+  /** Hydrates from PostgreSQL when PrismaPostgresAdapter is attached. */
+  async hydrateFromPostgres(): Promise<void> {
+    if (!this.pgAdapter) return;
+    const snap = await this.pgAdapter.loadSnapshot();
+    if (snap && snap.dataset && snap.modules && snap.extended && snap.auth) {
+      this.state = snap;
+    } else {
+      await this.pgAdapter.saveSnapshot(this.state);
+    }
+  }
+
+  private createFreshState(
+    demoDate: SchoolDate,
+    includeFortyStudentSection: boolean,
+  ): PersistedApiState {
+    const dataset = includeFortyStudentSection
+      ? createFortyStudentTestSection(demoDate)
+      : createLakeviewSeedData(demoDate);
+    return {
+      demoDate,
+      includeFortyStudentSection,
+      dataset,
+      modules: createLakeviewModulesSeed(demoDate),
+      extended: createExtendedModulesSeed(demoDate),
+      auth: createInitialAuthState(dataset),
+      uploadedFiles: [],
+      deletionRequests: [],
+      pushTokens: [],
+    };
   }
 
   private loadOrSeed(): PersistedApiState {
@@ -39,25 +109,30 @@ export class JsonFileStore {
           if (!parsed.modules.examSheets) {
             parsed.modules.examSheets = createLakeviewModulesSeed(parsed.demoDate).examSheets;
           }
+          if (!parsed.auth) {
+            parsed.auth = createInitialAuthState(parsed.dataset);
+          }
+          if (!parsed.uploadedFiles) parsed.uploadedFiles = [];
+          if (!parsed.deletionRequests) parsed.deletionRequests = [];
+          if (!parsed.pushTokens) parsed.pushTokens = [];
           return parsed as PersistedApiState;
         }
       } catch {
         // Re-seed if local dev store schema evolved.
       }
     }
-    const fresh: PersistedApiState = {
-      demoDate: DEFAULT_DEMO_DATE,
-      includeFortyStudentSection: false,
-      dataset: createLakeviewSeedData(DEFAULT_DEMO_DATE),
-      modules: createLakeviewModulesSeed(DEFAULT_DEMO_DATE),
-      extended: createExtendedModulesSeed(DEFAULT_DEMO_DATE),
-    };
+    const fresh = this.createFreshState(DEFAULT_DEMO_DATE, false);
     this.persist(fresh);
     return fresh;
   }
 
   private persist(next: PersistedApiState): void {
     this.state = next;
+    if (this.pgAdapter) {
+      void this.pgAdapter.saveSnapshot(next).catch((err) => {
+        console.error('[SchoolChapter API] PostgreSQL snapshot write failed:', err);
+      });
+    }
     if (!this.filePath) return;
     const dir = path.dirname(this.filePath);
     fs.mkdirSync(dir, { recursive: true });
@@ -80,8 +155,51 @@ export class JsonFileStore {
     return this.state.extended;
   }
 
+  getAuth(): AuthStoreState {
+    return this.state.auth;
+  }
+
   getDemoDate(): SchoolDate {
     return this.state.demoDate;
+  }
+
+  getUploadedFiles(): UploadedFileRecord[] {
+    return this.state.uploadedFiles;
+  }
+
+  addUploadedFile(file: Omit<UploadedFileRecord, 'id'>): UploadedFileRecord {
+    const rec: UploadedFileRecord = {
+      ...file,
+      id: `file_${crypto.randomBytes(6).toString('hex')}`,
+    };
+    this.persist({ ...this.state, uploadedFiles: [rec, ...this.state.uploadedFiles] });
+    return rec;
+  }
+
+  addDeletionRequest(input: {
+    organisationId: string;
+    personId: string;
+    reason: string;
+    requestedAt: string;
+  }): DeletionRequestRecord {
+    const rec: DeletionRequestRecord = {
+      id: `del_${crypto.randomBytes(5).toString('hex')}`,
+      organisationId: input.organisationId,
+      personId: input.personId,
+      reason: input.reason,
+      status: 'requested',
+      requestedAt: input.requestedAt,
+    };
+    this.persist({
+      ...this.state,
+      deletionRequests: [rec, ...this.state.deletionRequests],
+    });
+    return rec;
+  }
+
+  savePushToken(record: PushTokenRecord): void {
+    const filtered = this.state.pushTokens.filter((t) => t.token !== record.token);
+    this.persist({ ...this.state, pushTokens: [record, ...filtered] });
   }
 
   updateDataset(dataset: SchoolDataset): void {
@@ -96,17 +214,15 @@ export class JsonFileStore {
     this.persist({ ...this.state, extended });
   }
 
+  updateAuth(auth: AuthStoreState): void {
+    this.persist({ ...this.state, auth });
+  }
+
   setDemoDate(demoDate: SchoolDate): PersistedApiState {
-    const dataset = this.state.includeFortyStudentSection
-      ? createFortyStudentTestSection(demoDate)
-      : createLakeviewSeedData(demoDate);
-    this.persist({
-      demoDate,
-      includeFortyStudentSection: this.state.includeFortyStudentSection,
-      dataset,
-      modules: createLakeviewModulesSeed(demoDate),
-      extended: createExtendedModulesSeed(demoDate),
-    });
+    const fresh = this.createFreshState(demoDate, this.state.includeFortyStudentSection);
+    // Preserve active sessions across demo date switches in dev
+    fresh.auth.sessions = this.state.auth.sessions;
+    this.persist(fresh);
     return this.state;
   }
 
@@ -117,16 +233,10 @@ export class JsonFileStore {
     const demoDate = options?.demoDate ?? this.state.demoDate ?? DEFAULT_DEMO_DATE;
     // Keep the 40-student test class strictly opt-in; normal demo resets return to 22 students.
     const includeForty = options?.includeFortyStudentSection === true;
-    const dataset = includeForty
-      ? createFortyStudentTestSection(demoDate)
-      : createLakeviewSeedData(demoDate);
-    this.persist({
-      demoDate,
-      includeFortyStudentSection: includeForty,
-      dataset,
-      modules: createLakeviewModulesSeed(demoDate),
-      extended: createExtendedModulesSeed(demoDate),
-    });
+    const fresh = this.createFreshState(demoDate, includeForty);
+    // Preserve active sessions across dev resets so signed-in dev browsers don't unexpectedly drop
+    fresh.auth.sessions = this.state.auth.sessions;
+    this.persist(fresh);
     return this.state;
   }
 

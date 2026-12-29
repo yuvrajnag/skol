@@ -1,0 +1,17 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: schoolchapter-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: schoolchapter
+      POSTGRES_PASSWORD: schoolchapter_dev_password
+      POSTGRES_DB: schoolchapter
+      TZ: Asia/Kolkata
+    ports:
+      - "5432:5432"
+    volumes:
+      - schoolchapter_pgdata:/var/lib/postgresql/data
+
+volumes:
+  schoolchapter_pgdata:
