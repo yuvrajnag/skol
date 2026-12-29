@@ -37,6 +37,7 @@ import {
   resolveSessionActor,
 } from './auth';
 import { handleAuthenticatedAuthRoute, handlePublicAuthRoute } from './authRoutes';
+import { handlePartDRoute } from './adminRoutes';
 import { handleExtendedModuleRoute } from './extendedRoutes';
 import { handleSchoolModuleRoute } from './moduleRoutes';
 import { JsonFileStore } from './store';
@@ -753,6 +754,21 @@ export function createApiServer(options: ApiServerOptions): {
       });
       if (extendedResult.handled) {
         sendJson(res, extendedResult.status ?? 200, extendedResult.payload ?? {});
+        return;
+      }
+
+      const partDResult = await handlePartDRoute({
+        method,
+        pathname,
+        searchParams: url.searchParams,
+        date,
+        actor,
+        store,
+        now: nowFn(),
+        readBody: () => readJsonBody(req),
+      });
+      if (partDResult.handled) {
+        sendJson(res, partDResult.status ?? 200, partDResult.payload ?? {});
         return;
       }
 
