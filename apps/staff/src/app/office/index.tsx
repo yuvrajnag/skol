@@ -1,6 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   AttendanceStatus,
+  LAKEVIEW_IDS,
+  SchoolDate,
+  addDaysToSchoolDate,
   formatINR,
   formatSchoolDate,
   formatShortSchoolDate,
@@ -12,6 +15,7 @@ import {
   BottomSheet,
   BottomTabBar,
   COLORS,
+  DatePickerField,
   EmptyState,
   ErrorState,
   FONT_SIZES,
@@ -32,6 +36,7 @@ import {
   SurfaceCard,
   TabItem,
   TagChip,
+  createAdminApi,
   createModulesApi,
   formatPaymentModeLabel,
   triggerSuccessHaptic,
@@ -51,6 +56,7 @@ export default function OfficeHomeScreen() {
   const { api, actor, demoDate } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
+  const adminApi = useMemo(() => createAdminApi(api), [api]);
 
   const [tab, setTab] = useState<OfficeTab>(
     tabParam === 'fees' || tabParam === 'students' || tabParam === 'notices'
@@ -78,6 +84,15 @@ export default function OfficeHomeScreen() {
   const [annOpen, setAnnOpen] = useState(false);
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
+
+  // Create fee structure / discount sheet
+  const [feeOpen, setFeeOpen] = useState(false);
+  const [feeHead, setFeeHead] = useState('');
+  const [feeTerm, setFeeTerm] = useState('Term 2');
+  const [feeAmount, setFeeAmount] = useState('2500');
+  const [feeDiscount, setFeeDiscount] = useState('0');
+  const [feeDueDateOverride, setFeeDueDate] = useState<SchoolDate | null>(null);
+  const feeDueDate = feeDueDateOverride ?? addDaysToSchoolDate(demoDate, 14);
 
   const loadData = useCallback(async () => {
     if (!actor) return;
@@ -190,6 +205,36 @@ export default function OfficeHomeScreen() {
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handleReviewStudentLeave(id, approve),
       });
+    }
+  };
+
+  const handleCreateFee = async () => {
+    const amt = Number(feeAmount);
+    if (feeHead.trim().length < 2 || !amt || amt <= 0 || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await adminApi.createFeeStructure({
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        feeHead: feeHead.trim(),
+        termLabel: feeTerm.trim() || 'Term 2',
+        billedAmount: amt,
+        concessionAmount: Math.max(0, Number(feeDiscount) || 0),
+        dueDate: feeDueDate,
+      });
+      setFeeOpen(false);
+      setFeeHead('');
+      setFeeDiscount('0');
+      triggerSuccessHaptic();
+      setFeedback(interpolate(t.partD.feeCreatedFeedback, { count: res.createdCount }));
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleCreateFee(),
+      });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -409,6 +454,12 @@ export default function OfficeHomeScreen() {
             />
           </View>
 
+          <PrimaryButton
+            label={t.partD.createFeeBtn}
+            icon="add-circle-outline"
+            onPress={() => setFeeOpen(true)}
+          />
+
           <View style={styles.group}>
             <SectionHeader title={t.office.studentFeeAccounts} icon="wallet-outline" />
             {ops.finance.feeItems.map((f) => (
@@ -462,6 +513,11 @@ export default function OfficeHomeScreen() {
       {/* TAB 3: STUDENT DIRECTORY */}
       {tab === 'students' && ops ? (
         <>
+          <PrimaryButton
+            label={t.partD.openSetupBtn}
+            icon="construct-outline"
+            onPress={() => router.push('/setup')}
+          />
           <SecondaryButton
             label={t.office.bulkImportBtn}
             icon="cloud-upload-outline"
@@ -590,6 +646,45 @@ export default function OfficeHomeScreen() {
           label={t.office.sendToBranchFamilies}
           loading={saving}
           onPress={() => void handlePublishAnnouncement()}
+        />
+      </BottomSheet>
+
+      {/* Create Fee Structure / Discount Sheet */}
+      <BottomSheet
+        visible={feeOpen}
+        title={t.partD.createFeeTitle}
+        onClose={() => setFeeOpen(false)}
+      >
+        <FormField label={t.partD.feeHeadLabel} value={feeHead} onChangeText={setFeeHead} />
+        <FormField label={t.partD.termLabel} value={feeTerm} onChangeText={setFeeTerm} />
+        <View style={styles.rowGap}>
+          <View style={styles.flex}>
+            <FormField
+              label={t.partD.billedAmountLabel}
+              value={feeAmount}
+              onChangeText={setFeeAmount}
+              keyboardType="numeric"
+            />
+          </View>
+          <View style={styles.flex}>
+            <FormField
+              label={t.partD.discountAmountLabel}
+              value={feeDiscount}
+              onChangeText={setFeeDiscount}
+              keyboardType="numeric"
+            />
+          </View>
+        </View>
+        <DatePickerField
+          label={t.partD.dueDateLabel}
+          value={feeDueDate}
+          baseDate={demoDate}
+          onChange={setFeeDueDate}
+        />
+        <PrimaryButton
+          label={t.partD.createFeeBtn}
+          loading={saving}
+          onPress={() => void handleCreateFee()}
         />
       </BottomSheet>
 

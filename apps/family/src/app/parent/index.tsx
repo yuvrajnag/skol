@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   AcknowledgementAction,
+  AttendanceStatus,
   SchoolDate,
   addDaysToSchoolDate,
   formatINR,
@@ -24,6 +25,7 @@ import {
   GuardianChildDayItem,
   LAYOUT,
   LoadingState,
+  MonthlyAttendanceHistoryResponse,
   PrimaryButton,
   ProfileSheet,
   QuietButton,
@@ -33,15 +35,18 @@ import {
   SecondaryButton,
   SectionHeader,
   SentTick,
+  StatTile,
   StatusPill,
   SurfaceCard,
   TabItem,
   TagChip,
+  createAdminApi,
   createModulesApi,
   formatLeaveStatusLabel,
   formatMarkOutcomeLabel,
   formatNoticeTypeLabel,
   formatPaymentModeLabel,
+  shareOrDownloadTextDocument,
   triggerLightHaptic,
   triggerSuccessHaptic,
   useApp,
@@ -68,6 +73,7 @@ export default function ParentHomeScreen() {
   const { api, actor, demoDate, triggerRefresh } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
+  const adminApi = useMemo(() => createAdminApi(api), [api]);
 
   const [tab, setTab] = useState<ParentTab>(
     tabParam === 'diary' || tabParam === 'fees' || tabParam === 'results' || tabParam === 'inbox'
@@ -94,6 +100,15 @@ export default function ParentHomeScreen() {
   const [leaveFromDateOverride, setLeaveFromDate] = useState<SchoolDate | null>(null);
   const [leaveToDateOverride, setLeaveToDate] = useState<SchoolDate | null>(null);
   const [leaveReason, setLeaveReason] = useState('');
+
+  // Monthly attendance history sheet & Document download viewer sheet
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyData, setHistoryData] = useState<MonthlyAttendanceHistoryResponse | null>(null);
+  const [docViewer, setDocViewer] = useState<{
+    title: string;
+    fileName: string;
+    content: string;
+  } | null>(null);
 
   const defaultTomorrow = addDaysToSchoolDate(demoDate, 1);
   const leaveFromDate = leaveFromDateOverride ?? defaultTomorrow;
@@ -232,6 +247,68 @@ export default function ParentHomeScreen() {
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handleRsvp(announcementId),
       });
+    }
+  };
+
+  const handleOpenHistory = async () => {
+    if (!activeChild) return;
+    setHistoryOpen(true);
+    try {
+      const res = await adminApi.getMonthlyAttendanceHistory(
+        activeChild.student.id,
+        demoDate.slice(0, 7),
+      );
+      setHistoryData(res);
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleOpenHistory(),
+      });
+    }
+  };
+
+  const handleDownloadReceipt = async (receiptId: string) => {
+    setSaveError(null);
+    try {
+      const res = await adminApi.downloadReceipt(receiptId);
+      setDocViewer({
+        title: t.partD.downloadReceiptBtn,
+        fileName: res.fileName,
+        content: res.textContent,
+      });
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleDownloadReceipt(receiptId),
+      });
+    }
+  };
+
+  const handleDownloadReportCard = async () => {
+    if (!activeChild) return;
+    setSaveError(null);
+    try {
+      const res = await adminApi.downloadReportCard(activeChild.student.id);
+      setDocViewer({
+        title: t.partD.downloadReportCardBtn,
+        fileName: res.fileName,
+        content: res.textContent,
+      });
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleDownloadReportCard(),
+      });
+    }
+  };
+
+  const handleShareDoc = async () => {
+    if (!docViewer) return;
+    try {
+      await shareOrDownloadTextDocument(docViewer.fileName, docViewer.content);
+      setFeedback(t.partD.fileSavedFeedback);
+    } catch {
+      // User dismissed share sheet
     }
   };
 
@@ -526,6 +603,11 @@ export default function ParentHomeScreen() {
               <SectionHeader title={t.common.moreHeading} />
               <View>
                 <DividerRow
+                  icon="stats-chart-outline"
+                  title={t.partD.attendanceHistoryBtn}
+                  onPress={() => void handleOpenHistory()}
+                />
+                <DividerRow
                   icon="calendar-outline"
                   title={t.family.calendarEventsBtn}
                   onPress={() =>
@@ -732,6 +814,12 @@ export default function ParentHomeScreen() {
                     })}
                     {r.reference ? ` · ${r.reference}` : ''}
                   </Text>
+                  <SecondaryButton
+                    label={t.partD.downloadReceiptBtn}
+                    icon="download-outline"
+                    tone="soft"
+                    onPress={() => void handleDownloadReceipt(r.id)}
+                  />
                 </SurfaceCard>
               ))
             )}
@@ -747,6 +835,14 @@ export default function ParentHomeScreen() {
             subtitle={t.family.resultsSub}
             icon="ribbon-outline"
           />
+          {hub && hub.publishedResults.length > 0 ? (
+            <SecondaryButton
+              label={t.partD.downloadReportCardBtn}
+              icon="download-outline"
+              tone="soft"
+              onPress={() => void handleDownloadReportCard()}
+            />
+          ) : null}
           {!hub || hub.publishedResults.length === 0 ? (
             <EmptyState message={t.family.noResultsYet} />
           ) : (
@@ -911,6 +1007,77 @@ export default function ParentHomeScreen() {
         />
       </BottomSheet>
 
+      {/* Monthly Attendance History Sheet */}
+      <BottomSheet
+        visible={historyOpen}
+        title={t.partD.attendanceHistoryTitle}
+        onClose={() => setHistoryOpen(false)}
+      >
+        {historyData ? (
+          <>
+            <View style={styles.historyGrid}>
+              <StatTile
+                label={t.partD.presentShort}
+                value={String(historyData.counts.present)}
+                tone="good"
+              />
+              <StatTile
+                label={t.partD.lateShort}
+                value={String(historyData.counts.late)}
+                tone="warn"
+              />
+              <StatTile
+                label={t.partD.absentShort}
+                value={String(historyData.counts.absent)}
+                tone="danger"
+              />
+              <StatTile
+                label={t.partD.leaveShort}
+                value={String(historyData.counts.approvedLeave)}
+              />
+            </View>
+            {historyData.days.length === 0 ? (
+              <Text style={[styles.mutedBody, { fontFamily: font('regular') }]}>
+                {t.partD.noHistoryDays}
+              </Text>
+            ) : (
+              historyData.days.map((d) => (
+                <View key={d.date} style={[styles.betweenRow, styles.rowBorder, { paddingVertical: SPACING.xs }]}>
+                  <Text style={[styles.body, { fontFamily: font('medium') }]}>
+                    {formatShortSchoolDate(d.date, language)}
+                  </Text>
+                  <StatusPill status={d.status as AttendanceStatus} />
+                </View>
+              ))
+            )}
+          </>
+        ) : (
+          <LoadingState />
+        )}
+      </BottomSheet>
+
+      {/* Receipt / Report Card Document Viewer Sheet */}
+      <BottomSheet
+        visible={Boolean(docViewer)}
+        title={docViewer?.title ?? t.partD.documentViewerTitle}
+        onClose={() => setDocViewer(null)}
+      >
+        {docViewer ? (
+          <>
+            <SurfaceCard tone="soft">
+              <Text style={[styles.docMono, { fontFamily: font('regular') }]}>
+                {docViewer.content}
+              </Text>
+            </SurfaceCard>
+            <PrimaryButton
+              label={t.partD.shareOrSaveBtn}
+              icon="share-outline"
+              onPress={() => void handleShareDoc()}
+            />
+          </>
+        ) : null}
+      </BottomSheet>
+
       <ProfileSheet
         visible={profileOpen}
         onClose={() => setProfileOpen(false)}
@@ -981,6 +1148,8 @@ const styles = StyleSheet.create({
   },
   ttTime: { width: 55, fontSize: FONT_SIZES.label, color: COLORS.orangeAction },
   rowBorder: { borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  historyGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: LAYOUT.insideGap },
+  docMono: { fontSize: 13, lineHeight: 20, color: COLORS.ink },
   hwBox: {
     padding: SPACING.sm,
     borderRadius: LAYOUT.cardRadius,

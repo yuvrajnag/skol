@@ -1,8 +1,17 @@
-import { formatINR, formatSchoolDate, formatShortSchoolDate } from '@schoolchapter/domain';
+import {
+  LAKEVIEW_IDS,
+  SchoolDate,
+  addDaysToSchoolDate,
+  formatINR,
+  formatSchoolDate,
+  formatShortSchoolDate,
+} from '@schoolchapter/domain';
 import {
   AccessDeniedState,
+  BottomSheet,
   BottomTabBar,
   COLORS,
+  DatePickerField,
   ErrorState,
   FONT_SIZES,
   FormField,
@@ -20,13 +29,16 @@ import {
   SurfaceCard,
   TabItem,
   TagChip,
+  createAdminApi,
   createExtendedApi,
+  encodeTextToBase64,
   formatCalendarCategoryLabel,
   formatDeliveryStatusLabel,
   formatImportRowStatusLabel,
   formatPayrollStageLabel,
   formatSyllabusStatusLabel,
   formatWhatsAppTemplateLabel,
+  triggerSuccessHaptic,
   useApp,
   useAutoRefresh,
   useI18n,
@@ -51,6 +63,7 @@ export default function StaffToolsHubScreen() {
   const { api, actor, demoDate } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const extApi = useMemo(() => createExtendedApi(api), [api]);
+  const adminApi = useMemo(() => createAdminApi(api), [api]);
 
   const [tab, setTab] = useState<ToolsTab>(
     initialTab === 'import' || initialTab === 'staff' || initialTab === 'admin'
@@ -62,6 +75,7 @@ export default function StaffToolsHubScreen() {
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const [csvInput, setCsvInput] = useState(SAMPLE_CSV);
   const [importPreview, setImportPreview] = useState<{
@@ -74,6 +88,32 @@ export default function StaffToolsHubScreen() {
     }[];
     counts: Record<string, number>;
   } | null>(null);
+  const [commitErrors, setCommitErrors] = useState<
+    { rowNumber: number; admissionId: string; fullName: string; issue: string }[]
+  >([]);
+
+  // Calendar event creation sheet
+  const [eventSheetOpen, setEventSheetOpen] = useState(false);
+  const [evDateOverride, setEvDate] = useState<SchoolDate | null>(null);
+  const [evTitle, setEvTitle] = useState('');
+  const [evCategory, setEvCategory] = useState<
+    'event' | 'holiday' | 'exam' | 'working_saturday' | 'assembly'
+  >('event');
+  const [evLocation, setEvLocation] = useState('');
+  const [evRequiresRsvp, setEvRequiresRsvp] = useState(false);
+  const [evRequiresConsent, setEvRequiresConsent] = useState(false);
+
+  // File / note / photo upload sheet
+  const [uploadSheetOpen, setUploadSheetOpen] = useState(false);
+  const [upKind, setUpKind] = useState<'note' | 'pdf' | 'photo'>('note');
+  const [upSubject, setUpSubject] = useState('Science');
+  const [upChapter, setUpChapter] = useState('Chapter 4');
+  const [upTitle, setUpTitle] = useState('');
+  const [upSummary, setUpSummary] = useState('');
+  const [upFileName, setUpFileName] = useState('class-note.txt');
+  const [upContent, setUpContent] = useState('');
+
+  const evDate = evDateOverride ?? addDaysToSchoolDate(demoDate, 3);
 
   const load = useCallback(async () => {
     if (!actor) return;
@@ -147,12 +187,111 @@ export default function StaffToolsHubScreen() {
     try {
       const res = await extApi.previewCsvImport(actor, csvInput);
       setImportPreview(res);
+      setCommitErrors([]);
       setFeedback(t.tools.previewReadyFeedback);
     } catch (err) {
       setSaveError({
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handlePreviewImport(),
       });
+    }
+  };
+
+  const handleCommitImport = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await adminApi.commitCsvImport(csvInput);
+      setCommitErrors(res.errors);
+      triggerSuccessHaptic();
+      setFeedback(
+        interpolate(t.partD.importCommittedFeedback, {
+          imported: res.importedCount,
+          updated: res.updatedCount,
+          skipped: res.skippedCount,
+          errors: res.errors.length,
+        }),
+      );
+      await load();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleCommitImport(),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCreateCalendarEvent = async () => {
+    if (evTitle.trim().length < 2 || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await extApi.addCalendarEvent(actor, {
+        date: evDate,
+        title: evTitle.trim(),
+        category: evCategory,
+        location: evLocation.trim() || undefined,
+        requiresRsvp: evRequiresRsvp,
+        requiresConsent: evRequiresConsent,
+      });
+      setEventSheetOpen(false);
+      setEvTitle('');
+      setEvLocation('');
+      setEvRequiresRsvp(false);
+      setEvRequiresConsent(false);
+      triggerSuccessHaptic();
+      setFeedback(t.partD.eventCreatedFeedback);
+      await load();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleCreateCalendarEvent(),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUploadFile = async () => {
+    if (upTitle.trim().length < 2 || upSummary.trim().length < 2 || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const fileName = upFileName.trim() || (upKind === 'photo' ? 'class-photo.png' : 'note.txt');
+      const mimeType =
+        upKind === 'photo' ? 'image/png' : upKind === 'pdf' ? 'application/pdf' : 'text/plain';
+      const contentBase64 =
+        upKind === 'photo'
+          ? 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
+          : encodeTextToBase64(upContent.trim() || upSummary.trim());
+      const res = await adminApi.uploadFile({
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        subject: upSubject.trim() || 'General',
+        chapterTitle: upChapter.trim() || upTitle.trim(),
+        title: upTitle.trim(),
+        summary: upSummary.trim(),
+        kind: upKind,
+        fileName,
+        mimeType,
+        contentBase64,
+      });
+      setUploadSheetOpen(false);
+      setUpTitle('');
+      setUpSummary('');
+      setUpContent('');
+      triggerSuccessHaptic();
+      setFeedback(interpolate(t.partD.fileUploadedFeedback, { name: res.fileName }));
+      await load();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleUploadFile(),
+      });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -310,6 +449,24 @@ export default function StaffToolsHubScreen() {
       {/* SECTION 1: SCHOOL CALENDAR, SYLLABUS TRACKER & STUDY LIBRARY */}
       {data && tab === 'academics' ? (
         <>
+          <View style={styles.rowGap}>
+            <View style={styles.flex}>
+              <PrimaryButton
+                label={t.partD.addCalendarEventBtn}
+                icon="calendar-outline"
+                onPress={() => setEventSheetOpen(true)}
+              />
+            </View>
+            <View style={styles.flex}>
+              <SecondaryButton
+                label={t.partD.uploadResourceBtn}
+                icon="cloud-upload-outline"
+                tone="soft"
+                onPress={() => setUploadSheetOpen(true)}
+              />
+            </View>
+          </View>
+
           <View style={styles.group}>
             <SectionHeader
               title={t.hub.calendarTitle}
@@ -405,12 +562,48 @@ export default function StaffToolsHubScreen() {
               onChangeText={setCsvInput}
               multiline
             />
-            <PrimaryButton
-              label={t.tools.runImportPreview}
-              icon="search-outline"
-              onPress={() => void handlePreviewImport()}
-            />
+            <View style={styles.rowGap}>
+              <View style={styles.flex}>
+                <SecondaryButton
+                  label={t.tools.runImportPreview}
+                  icon="search-outline"
+                  tone="soft"
+                  onPress={() => void handlePreviewImport()}
+                />
+              </View>
+              <View style={styles.flex}>
+                <PrimaryButton
+                  label={t.partD.importCommitBtn}
+                  icon="checkmark-done-outline"
+                  loading={saving}
+                  onPress={() => void handleCommitImport()}
+                />
+              </View>
+            </View>
           </SurfaceCard>
+
+          {actor.activeRole !== 'teacher' ? (
+            <SecondaryButton
+              label={t.partD.openSetupBtn}
+              icon="construct-outline"
+              tone="soft"
+              onPress={() => router.push('/setup')}
+            />
+          ) : null}
+
+          {commitErrors.length > 0 ? (
+            <SurfaceCard tone="soft">
+              <SectionHeader title={t.partD.importErrorsHeading} icon="alert-circle-outline" />
+              {commitErrors.map((ce) => (
+                <View key={`${ce.rowNumber}-${ce.admissionId}`} style={styles.rowBorder}>
+                  <Text style={[styles.body, { fontFamily: font('semibold') }]}>
+                    {`#${ce.rowNumber} · ${ce.admissionId || '—'} · ${ce.fullName}`}
+                  </Text>
+                  <Text style={[styles.muted, { fontFamily: font('regular') }]}>{ce.issue}</Text>
+                </View>
+              ))}
+            </SurfaceCard>
+          ) : null}
 
           {importPreview ? (
             <SurfaceCard tone="soft">
@@ -645,6 +838,130 @@ export default function StaffToolsHubScreen() {
           </SurfaceCard>
         </>
       ) : null}
+
+      {/* Create Calendar Event Sheet */}
+      <BottomSheet
+        visible={eventSheetOpen}
+        title={t.partD.addCalendarEventTitle}
+        onClose={() => setEventSheetOpen(false)}
+      >
+        <DatePickerField
+          label={t.partD.eventDateLabel}
+          value={evDate}
+          baseDate={demoDate}
+          onChange={setEvDate}
+        />
+        <FormField
+          label={t.partD.eventTitleLabel}
+          value={evTitle}
+          onChangeText={setEvTitle}
+        />
+        <Text style={[styles.muted, { fontFamily: font('semibold') }]}>
+          {t.partD.eventCategoryLabel}
+        </Text>
+        <View style={styles.wrapRow}>
+          {(['event', 'holiday', 'exam', 'working_saturday', 'assembly'] as const).map((cat) => (
+            <SecondaryButton
+              key={cat}
+              label={formatCalendarCategoryLabel(cat, t)}
+              selected={evCategory === cat}
+              onPress={() => setEvCategory(cat)}
+            />
+          ))}
+        </View>
+        <FormField
+          label={t.partD.eventLocationLabel}
+          value={evLocation}
+          onChangeText={setEvLocation}
+        />
+        <View style={styles.between}>
+          <Text style={[styles.body, { fontFamily: font('regular'), flex: 1 }]}>
+            {t.partD.requireRsvpLabel}
+          </Text>
+          <Switch value={evRequiresRsvp} onValueChange={setEvRequiresRsvp} />
+        </View>
+        <View style={styles.between}>
+          <Text style={[styles.body, { fontFamily: font('regular'), flex: 1 }]}>
+            {t.partD.requireConsentLabel}
+          </Text>
+          <Switch value={evRequiresConsent} onValueChange={setEvRequiresConsent} />
+        </View>
+        <PrimaryButton
+          label={t.partD.saveEventBtn}
+          loading={saving}
+          onPress={() => void handleCreateCalendarEvent()}
+        />
+      </BottomSheet>
+
+      {/* Upload Note / PDF / Photo Sheet */}
+      <BottomSheet
+        visible={uploadSheetOpen}
+        title={t.partD.uploadResourceTitle}
+        onClose={() => setUploadSheetOpen(false)}
+      >
+        <View style={styles.rowGap}>
+          {(
+            [
+              { key: 'note', label: t.partD.fileKindNote },
+              { key: 'pdf', label: t.partD.fileKindPdf },
+              { key: 'photo', label: t.partD.fileKindPhoto },
+            ] as const
+          ).map((k) => (
+            <View key={k.key} style={styles.flex}>
+              <SecondaryButton
+                label={k.label}
+                selected={upKind === k.key}
+                onPress={() => {
+                  setUpKind(k.key);
+                  setUpFileName(
+                    k.key === 'photo'
+                      ? 'class-photo.png'
+                      : k.key === 'pdf'
+                        ? 'worksheet.pdf'
+                        : 'class-note.txt',
+                  );
+                }}
+              />
+            </View>
+          ))}
+        </View>
+        <FormField
+          label={t.partD.subjectLabel}
+          value={upSubject}
+          onChangeText={setUpSubject}
+        />
+        <FormField
+          label={t.partD.chapterTitleLabel}
+          value={upChapter}
+          onChangeText={setUpChapter}
+        />
+        <FormField
+          label={t.office.titleLabel}
+          value={upTitle}
+          onChangeText={setUpTitle}
+        />
+        <FormField
+          label={t.partD.summaryLabel}
+          value={upSummary}
+          onChangeText={setUpSummary}
+        />
+        <FormField
+          label={t.partD.fileNameLabel}
+          value={upFileName}
+          onChangeText={setUpFileName}
+        />
+        <FormField
+          label={t.partD.contentTextLabel}
+          value={upContent}
+          onChangeText={setUpContent}
+          multiline
+        />
+        <PrimaryButton
+          label={t.partD.uploadSaveBtn}
+          loading={saving}
+          onPress={() => void handleUploadFile()}
+        />
+      </BottomSheet>
     </Screen>
   );
 }
@@ -653,6 +970,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   group: { gap: LAYOUT.insideGap },
   rowGap: { flexDirection: 'row', gap: SPACING.xs },
+  wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.xs },
   between: {
     flexDirection: 'row',
     justifyContent: 'space-between',

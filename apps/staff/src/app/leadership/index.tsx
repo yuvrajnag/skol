@@ -2,7 +2,10 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   AttendanceCounts,
   BranchAttendanceSummary,
+  LAKEVIEW_IDS,
   OrganisationAttendanceSummary,
+  SchoolDate,
+  addDaysToSchoolDate,
   formatAttendanceRate,
   formatINR,
   formatSchoolDate,
@@ -13,12 +16,15 @@ import {
   ActionCard,
   AttendanceRing,
   BookmarkHeader,
+  BottomSheet,
   BottomTabBar,
   COLORS,
+  DatePickerField,
   DividerRow,
   EmptyState,
   ErrorState,
   FONT_SIZES,
+  FormField,
   LAYOUT,
   LoadingState,
   MoneyComparisonBar,
@@ -35,6 +41,7 @@ import {
   SurfaceCard,
   TabItem,
   TagChip,
+  createAdminApi,
   createModulesApi,
   formatLeaveStatusLabel,
   formatLeaveTypeLabel,
@@ -56,6 +63,7 @@ export default function LeadershipHomeScreen() {
   const { api, actor, demoDate } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
+  const adminApi = useMemo(() => createAdminApi(api), [api]);
 
   const [tab, setTab] = useState<LeadershipTab>(
     tabParam === 'money' || tabParam === 'academics' || tabParam === 'people'
@@ -71,6 +79,24 @@ export default function LeadershipHomeScreen() {
   const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Create exam sheet
+  const [examOpen, setExamOpen] = useState(false);
+  const [exName, setExName] = useState('Unit Test 2');
+  const [exSubject, setExSubject] = useState('');
+  const [exMaxMarks, setExMaxMarks] = useState('50');
+  const [exDateOverride, setExDate] = useState<SchoolDate | null>(null);
+  const exDate = exDateOverride ?? addDaysToSchoolDate(demoDate, 7);
+
+  // Create fee / discount sheet
+  const [feeOpen, setFeeOpen] = useState(false);
+  const [feeHead, setFeeHead] = useState('');
+  const [feeTerm, setFeeTerm] = useState('Term 2');
+  const [feeAmount, setFeeAmount] = useState('2500');
+  const [feeDiscount, setFeeDiscount] = useState('0');
+  const [feeDueDateOverride, setFeeDueDate] = useState<SchoolDate | null>(null);
+  const feeDueDate = feeDueDateOverride ?? addDaysToSchoolDate(demoDate, 14);
 
   const loadData = useCallback(async () => {
     if (!actor) return;
@@ -193,6 +219,64 @@ export default function LeadershipHomeScreen() {
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handlePayslipAction(payslipId, action),
       });
+    }
+  };
+
+  const handleCreateExam = async () => {
+    const maxM = Number(exMaxMarks);
+    if (exName.trim().length < 2 || exSubject.trim().length < 2 || !maxM || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await adminApi.createExamSheet({
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        examName: exName.trim(),
+        subject: exSubject.trim(),
+        maxMarks: maxM,
+        examDate: exDate,
+      });
+      setExamOpen(false);
+      setExSubject('');
+      triggerSuccessHaptic();
+      setFeedback(t.partD.examCreatedFeedback);
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleCreateExam(),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCreateFee = async () => {
+    const amt = Number(feeAmount);
+    if (feeHead.trim().length < 2 || !amt || amt <= 0 || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await adminApi.createFeeStructure({
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        feeHead: feeHead.trim(),
+        termLabel: feeTerm.trim() || 'Term 2',
+        billedAmount: amt,
+        concessionAmount: Math.max(0, Number(feeDiscount) || 0),
+        dueDate: feeDueDate,
+      });
+      setFeeOpen(false);
+      setFeeHead('');
+      setFeeDiscount('0');
+      triggerSuccessHaptic();
+      setFeedback(interpolate(t.partD.feeCreatedFeedback, { count: res.createdCount }));
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleCreateFee(),
+      });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -455,6 +539,11 @@ export default function LeadershipHomeScreen() {
             <SectionHeader title={t.common.moreHeading} />
             <View>
               <DividerRow
+                icon="construct-outline"
+                title={t.partD.openSetupBtn}
+                onPress={() => router.push('/setup')}
+              />
+              <DividerRow
                 icon="calendar-outline"
                 title={t.leadership.calendarSyllabusBtn}
                 onPress={() => router.push('/tools?initialTab=academics')}
@@ -493,6 +582,12 @@ export default function LeadershipHomeScreen() {
               value={formatINR(ops.finance.totalExpenses)}
             />
           </View>
+
+          <PrimaryButton
+            label={t.partD.createFeeBtn}
+            icon="add-circle-outline"
+            onPress={() => setFeeOpen(true)}
+          />
 
           <View style={styles.group}>
             <SectionHeader title={t.leadership.pendingStudentBalances} icon="wallet-outline" />
@@ -551,6 +646,11 @@ export default function LeadershipHomeScreen() {
             title={t.leadership.examMarkSheetsHeading}
             subtitle={t.leadership.examMarkSheetsSub}
             icon="ribbon-outline"
+          />
+          <PrimaryButton
+            label={t.partD.createExamBtn}
+            icon="add-circle-outline"
+            onPress={() => setExamOpen(true)}
           />
           {ops.submittedExamGroups.length === 0 ? (
             <EmptyState message={t.leadership.noExamSheetsSubmitted} />
@@ -787,6 +887,72 @@ export default function LeadershipHomeScreen() {
           </View>
         </>
       ) : null}
+
+      {/* Create Exam Sheet */}
+      <BottomSheet
+        visible={examOpen}
+        title={t.partD.createExamTitle}
+        onClose={() => setExamOpen(false)}
+      >
+        <FormField label={t.partD.examNameLabel} value={exName} onChangeText={setExName} />
+        <FormField label={t.partD.subjectLabel} value={exSubject} onChangeText={setExSubject} />
+        <FormField
+          label={t.partD.maxMarksLabel}
+          value={exMaxMarks}
+          onChangeText={setExMaxMarks}
+          keyboardType="numeric"
+        />
+        <DatePickerField
+          label={t.partD.examDateLabel}
+          value={exDate}
+          baseDate={demoDate}
+          onChange={setExDate}
+        />
+        <PrimaryButton
+          label={t.partD.createExamBtn}
+          loading={saving}
+          onPress={() => void handleCreateExam()}
+        />
+      </BottomSheet>
+
+      {/* Create Fee / Discount Sheet */}
+      <BottomSheet
+        visible={feeOpen}
+        title={t.partD.createFeeTitle}
+        onClose={() => setFeeOpen(false)}
+      >
+        <FormField label={t.partD.feeHeadLabel} value={feeHead} onChangeText={setFeeHead} />
+        <FormField label={t.partD.termLabel} value={feeTerm} onChangeText={setFeeTerm} />
+        <View style={styles.rowGap}>
+          <View style={styles.flex}>
+            <FormField
+              label={t.partD.billedAmountLabel}
+              value={feeAmount}
+              onChangeText={setFeeAmount}
+              keyboardType="numeric"
+            />
+          </View>
+          <View style={styles.flex}>
+            <FormField
+              label={t.partD.discountAmountLabel}
+              value={feeDiscount}
+              onChangeText={setFeeDiscount}
+              keyboardType="numeric"
+            />
+          </View>
+        </View>
+        <DatePickerField
+          label={t.partD.dueDateLabel}
+          value={feeDueDate}
+          baseDate={demoDate}
+          onChange={setFeeDueDate}
+        />
+        <PrimaryButton
+          label={t.partD.createFeeBtn}
+          loading={saving}
+          onPress={() => void handleCreateFee()}
+        />
+      </BottomSheet>
 
       <ProfileSheet
         visible={profileOpen}

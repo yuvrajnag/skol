@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { formatSchoolDate, formatShortSchoolDate } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
+  BottomSheet,
   BottomTabBar,
   COLORS,
   EmptyState,
@@ -10,6 +11,7 @@ import {
   FamilyExtendedResponse,
   LAYOUT,
   LoadingState,
+  PrimaryButton,
   SPACING,
   SaveErrorBanner,
   Screen,
@@ -19,10 +21,12 @@ import {
   SurfaceCard,
   TabItem,
   TagChip,
+  createAdminApi,
   createExtendedApi,
   formatCalendarCategoryLabel,
   formatRemarkCategoryLabel,
   formatSyllabusStatusLabel,
+  shareOrDownloadTextDocument,
   useApp,
   useAutoRefresh,
   useI18n,
@@ -42,6 +46,7 @@ export default function FamilyExtendedHubScreen() {
   const { api, actor, demoDate } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const extApi = useMemo(() => createExtendedApi(api), [api]);
+  const adminApi = useMemo(() => createAdminApi(api), [api]);
 
   const [tab, setTab] = useState<HubTab>(
     initialTab === 'syllabus' || initialTab === 'library' || initialTab === 'albums'
@@ -53,6 +58,12 @@ export default function FamilyExtendedHubScreen() {
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{
+    title: string;
+    subtitle: string;
+    content: string;
+    fileName?: string;
+  } | null>(null);
 
   const load = useCallback(async () => {
     if (!actor || !studentId) return;
@@ -94,6 +105,41 @@ export default function FamilyExtendedHubScreen() {
         retry: () => void handleEventAction(eventId, action),
       });
     }
+  };
+
+  const handleOpenResource = async (res: FamilyExtendedResponse['studyResources'][number]) => {
+    const idMatch = /(file_[a-zA-Z0-9_]+)/.exec(res.fileSizeLabel);
+    if (idMatch) {
+      try {
+        const fetched = await adminApi.getUploadedFile(idMatch[1]!);
+        setViewer({
+          title: res.title,
+          subtitle: `${res.subject} · ${res.chapterTitle}`,
+          content: fetched.textPreview ?? `${fetched.fileName} (${res.fileSizeLabel})\n\n${res.summary}`,
+          fileName: fetched.fileName,
+        });
+        return;
+      } catch {
+        // Fall through to summary preview
+      }
+    }
+    setViewer({
+      title: res.title,
+      subtitle: `${res.subject} · ${res.chapterTitle} (${res.fileSizeLabel})`,
+      content: res.summary,
+      fileName: `${res.title.replace(/\s+/g, '-')}.txt`,
+    });
+  };
+
+  const handleOpenAlbum = (alb: FamilyExtendedResponse['photoAlbums'][number]) => {
+    setViewer({
+      title: alb.title,
+      subtitle: interpolate(t.hub.photosWithDate, {
+        count: alb.photoCount,
+        date: formatShortSchoolDate(alb.eventDate, language),
+      }),
+      content: t.hub.photoAlbumsSub,
+    });
   };
 
   const handleRequestRemoval = async (albumId: string) => {
@@ -308,6 +354,12 @@ export default function FamilyExtendedHubScreen() {
                   {res.chapterTitle}
                 </Text>
                 <Text style={[styles.body, { fontFamily: font('regular') }]}>{res.summary}</Text>
+                <SecondaryButton
+                  label={t.partD.openItemBtn}
+                  icon="document-text-outline"
+                  tone="soft"
+                  onPress={() => void handleOpenResource(res)}
+                />
               </SurfaceCard>
             ))
           )}
@@ -354,6 +406,12 @@ export default function FamilyExtendedHubScreen() {
                   />
                 </View>
                 <Text style={[styles.heading, { fontFamily: font('semibold') }]}>{alb.title}</Text>
+                <SecondaryButton
+                  label={t.partD.openItemBtn}
+                  icon="images-outline"
+                  tone="soft"
+                  onPress={() => handleOpenAlbum(alb)}
+                />
                 {isGuardian ? (
                   <SecondaryButton
                     label={
@@ -368,6 +426,33 @@ export default function FamilyExtendedHubScreen() {
           </View>
         </>
       ) : null}
+
+      {/* Document / Photo Viewer BottomSheet */}
+      <BottomSheet
+        visible={Boolean(viewer)}
+        title={viewer?.title ?? t.partD.documentViewerTitle}
+        onClose={() => setViewer(null)}
+      >
+        {viewer ? (
+          <>
+            <Text style={[styles.mutedSmall, { fontFamily: font('semibold') }]}>
+              {viewer.subtitle}
+            </Text>
+            <SurfaceCard tone="soft">
+              <Text style={[styles.body, { fontFamily: font('regular') }]}>{viewer.content}</Text>
+            </SurfaceCard>
+            {viewer.fileName ? (
+              <PrimaryButton
+                label={t.partD.shareOrSaveBtn}
+                icon="share-outline"
+                onPress={() =>
+                  void shareOrDownloadTextDocument(viewer.fileName!, `${viewer.title}\n\n${viewer.content}`)
+                }
+              />
+            ) : null}
+          </>
+        ) : null}
+      </BottomSheet>
     </Screen>
   );
 }

@@ -30,6 +30,7 @@ import {
   Screen,
   SecondaryButton,
   SectionHeader,
+  SegmentedTabs,
   StatTile,
   StatusPill,
   SurfaceCard,
@@ -37,8 +38,10 @@ import {
   TagChip,
   TeacherSectionItem,
   TeacherWorkspaceResponse,
+  WeekTimetableResponse,
   clearLocalDraft,
   clearPendingSubmission,
+  createAdminApi,
   createModulesApi,
   formatLeaveStatusLabel,
   formatLeaveTypeLabel,
@@ -63,6 +66,7 @@ export default function TeacherHomeScreen() {
   const { api, actor, session, demoDate, triggerRefresh } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
+  const adminApi = useMemo(() => createAdminApi(api), [api]);
 
   const [tab, setTab] = useState<TeacherTab>(
     tabParam === 'classes' || tabParam === 'exams' || tabParam === 'mywork'
@@ -71,6 +75,9 @@ export default function TeacherHomeScreen() {
   );
   const [sections, setSections] = useState<TeacherSectionItem[]>([]);
   const [workspace, setWorkspace] = useState<TeacherWorkspaceResponse | null>(null);
+  const [weekTimetable, setWeekTimetable] = useState<WeekTimetableResponse | null>(null);
+  const [ttMode, setTtMode] = useState<'today' | 'week'>('today');
+  const [selectedDayIdx, setSelectedDayIdx] = useState(0);
   const [draftMap, setDraftMap] = useState<Record<string, boolean>>({});
   const [pendingMap, setPendingMap] = useState<Record<string, PendingRegisterSubmission>>({});
   const [loading, setLoading] = useState(true);
@@ -132,6 +139,12 @@ export default function TeacherHomeScreen() {
       try {
         const ws = await modApi.getTeacherWorkspace(actor, demoDate);
         setWorkspace(ws);
+        try {
+          const wk = await adminApi.getWeekTimetable();
+          setWeekTimetable(wk);
+        } catch {
+          // Optional week view when mocked
+        }
       } catch {
         // Keep attendance functional even if extended workspace endpoint is mocked.
       }
@@ -141,7 +154,7 @@ export default function TeacherHomeScreen() {
     } finally {
       setLoading(false);
     }
-  }, [actor, api, demoDate, modApi, t.common.serverUnreachableBody]);
+  }, [actor, adminApi, api, demoDate, modApi, t.common.serverUnreachableBody]);
 
   useAutoRefresh(loadData, Boolean(actor), 5000);
 
@@ -462,35 +475,84 @@ export default function TeacherHomeScreen() {
           {workspace && workspace.timetable.length > 0 ? (
             <View style={styles.group}>
               <SectionHeader title={t.teacher.todayTimetable} icon="time-outline" />
-              <SurfaceCard>
-                {workspace.timetable
-                  .filter((p) => !p.isBreak)
-                  .slice(0, 5)
-                  .map((p, idx, arr) => (
-                    <View
-                      key={p.id}
-                      style={[styles.ttRow, idx < arr.length - 1 && styles.rowBorder]}
-                    >
-                      <Text style={[styles.ttTime, { fontFamily: font('semibold') }]}>
-                        {p.startTime}
-                      </Text>
-                      <View style={styles.flex}>
-                        <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                          {`${p.subject} · ${interpolate(t.common.classWithSection, {
-                            section: p.sectionName,
-                          })}`}
-                        </Text>
-                        <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                          {p.substituteName
-                            ? interpolate(t.teacher.coveredBy, { name: p.substituteName })
-                            : p.needsCover
-                              ? t.teacher.needsSubstituteCover
-                              : p.room ?? ''}
-                        </Text>
-                      </View>
+              <SegmentedTabs
+                items={[
+                  { key: 'today', label: t.partD.todayViewLabel },
+                  { key: 'week', label: t.partD.weekViewLabel },
+                ]}
+                activeKey={ttMode}
+                onSelect={(k) => setTtMode(k as 'today' | 'week')}
+              />
+              {ttMode === 'week' && weekTimetable ? (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View style={styles.rowGap}>
+                      {weekTimetable.week.map((d, idx) => (
+                        <SecondaryButton
+                          key={d.day}
+                          label={d.day}
+                          selected={selectedDayIdx === idx}
+                          onPress={() => setSelectedDayIdx(idx)}
+                        />
+                      ))}
                     </View>
-                  ))}
-              </SurfaceCard>
+                  </ScrollView>
+                  <SurfaceCard>
+                    {(weekTimetable.week[selectedDayIdx]?.periods ?? [])
+                      .filter((p) => !p.isBreak)
+                      .map((p, idx, arr) => (
+                        <View
+                          key={`${selectedDayIdx}-${p.id}`}
+                          style={[styles.ttRow, idx < arr.length - 1 && styles.rowBorder]}
+                        >
+                          <Text style={[styles.ttTime, { fontFamily: font('semibold') }]}>
+                            {p.startTime}
+                          </Text>
+                          <View style={styles.flex}>
+                            <Text style={[styles.body, { fontFamily: font('semibold') }]}>
+                              {`${p.subject} · ${interpolate(t.common.classWithSection, {
+                                section: p.sectionName,
+                              })}`}
+                            </Text>
+                            <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
+                              {p.room ?? ''}
+                            </Text>
+                          </View>
+                        </View>
+                      ))}
+                  </SurfaceCard>
+                </>
+              ) : (
+                <SurfaceCard>
+                  {workspace.timetable
+                    .filter((p) => !p.isBreak)
+                    .slice(0, 5)
+                    .map((p, idx, arr) => (
+                      <View
+                        key={p.id}
+                        style={[styles.ttRow, idx < arr.length - 1 && styles.rowBorder]}
+                      >
+                        <Text style={[styles.ttTime, { fontFamily: font('semibold') }]}>
+                          {p.startTime}
+                        </Text>
+                        <View style={styles.flex}>
+                          <Text style={[styles.body, { fontFamily: font('semibold') }]}>
+                            {`${p.subject} · ${interpolate(t.common.classWithSection, {
+                              section: p.sectionName,
+                            })}`}
+                          </Text>
+                          <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
+                            {p.substituteName
+                              ? interpolate(t.teacher.coveredBy, { name: p.substituteName })
+                              : p.needsCover
+                                ? t.teacher.needsSubstituteCover
+                                : p.room ?? ''}
+                          </Text>
+                        </View>
+                      </View>
+                    ))}
+                </SurfaceCard>
+              )}
             </View>
           ) : null}
         </>

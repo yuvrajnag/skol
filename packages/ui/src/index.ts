@@ -24,3 +24,4 @@ export * from './components/AttendanceRing';
 export * from './components/EmptyIllustration';
 export * from './utils/haptics';
 export * from './utils/pushNotifications';
+export * from './utils/shareDocument';

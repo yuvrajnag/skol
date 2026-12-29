@@ -4,6 +4,7 @@ import {
   AccessDeniedState,
   ActionCard,
   BookmarkHeader,
+  BottomSheet,
   BottomTabBar,
   COLORS,
   DividerRow,
@@ -13,19 +14,24 @@ import {
   FamilyStudentHubResponse,
   LAYOUT,
   LoadingState,
+  PrimaryButton,
   ProfileSheet,
   SPACING,
   SaveErrorBanner,
   Screen,
   SecondaryButton,
   SectionHeader,
+  SegmentedTabs,
   StatusPill,
   StudentOwnDayResponse,
   SurfaceCard,
   TabItem,
   TagChip,
+  WeekTimetableResponse,
+  createAdminApi,
   createModulesApi,
   formatMarkOutcomeLabel,
+  shareOrDownloadTextDocument,
   triggerLightHaptic,
   triggerSuccessHaptic,
   useApp,
@@ -34,7 +40,7 @@ import {
 } from '@schoolchapter/ui';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 function firstNameOf(fullName: string): string {
   return fullName.split(' ')[0] ?? fullName;
@@ -48,6 +54,7 @@ export default function StudentHomeScreen() {
   const { api, actor, demoDate } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
+  const adminApi = useMemo(() => createAdminApi(api), [api]);
 
   const [tab, setTab] = useState<StudentTab>(
     tabParam === 'study' || tabParam === 'schedule' || tabParam === 'results'
@@ -56,6 +63,13 @@ export default function StudentHomeScreen() {
   );
   const [data, setData] = useState<StudentOwnDayResponse | null>(null);
   const [hub, setHub] = useState<FamilyStudentHubResponse | null>(null);
+  const [weekTimetable, setWeekTimetable] = useState<WeekTimetableResponse | null>(null);
+  const [schedMode, setSchedMode] = useState<'today' | 'week'>('today');
+  const [selectedDayIdx, setSelectedDayIdx] = useState(0);
+  const [docViewer, setDocViewer] = useState<{
+    fileName: string;
+    content: string;
+  } | null>(null);
   const [checkedBag, setCheckedBag] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +84,12 @@ export default function StudentHomeScreen() {
       try {
         const hubRes = await modApi.getFamilyStudentHub(actor, res.student.id, demoDate);
         setHub(hubRes);
+        try {
+          const wk = await adminApi.getWeekTimetable();
+          setWeekTimetable(wk);
+        } catch {
+          // Optional week timetable when mocked
+        }
       } catch {
         // Keep core student view working cleanly even in unit tests mocking only getStudentDay.
       }
@@ -79,7 +99,7 @@ export default function StudentHomeScreen() {
     } finally {
       setLoading(false);
     }
-  }, [actor, api, demoDate, modApi, t.common.serverUnreachableBody]);
+  }, [actor, adminApi, api, demoDate, modApi, t.common.serverUnreachableBody]);
 
   useAutoRefresh(loadDay, Boolean(actor), 5000);
 
@@ -111,6 +131,20 @@ export default function StudentHomeScreen() {
       setSaveError({
         message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
         retry: () => void handleToggleHomework(lessonPostId, done),
+      });
+    }
+  };
+
+  const handleDownloadReportCard = async () => {
+    if (!data) return;
+    setSaveError(null);
+    try {
+      const res = await adminApi.downloadReportCard(data.student.id);
+      setDocViewer({ fileName: res.fileName, content: res.textContent });
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleDownloadReportCard(),
       });
     }
   };
@@ -382,7 +416,44 @@ export default function StudentHomeScreen() {
       {data && tab === 'schedule' ? (
         <View style={styles.group}>
           <SectionHeader title={t.teacher.todayTimetable} icon="time-outline" />
-          {!hub || hub.timetable.length === 0 ? (
+          <SegmentedTabs
+            items={[
+              { key: 'today', label: t.partD.todayViewLabel },
+              { key: 'week', label: t.partD.weekViewLabel },
+            ]}
+            activeKey={schedMode}
+            onSelect={(k) => setSchedMode(k as 'today' | 'week')}
+          />
+          {schedMode === 'week' && weekTimetable ? (
+            <>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={styles.rowGap}>
+                  {weekTimetable.week.map((d, idx) => (
+                    <SecondaryButton
+                      key={d.day}
+                      label={d.day}
+                      selected={selectedDayIdx === idx}
+                      onPress={() => setSelectedDayIdx(idx)}
+                    />
+                  ))}
+                </View>
+              </ScrollView>
+              {(weekTimetable.week[selectedDayIdx]?.periods ?? []).map((p) => (
+                <SurfaceCard key={`${selectedDayIdx}-${p.id}`} tone={p.isBreak ? 'soft' : 'white'}>
+                  <Text style={[styles.timeText, { fontFamily: font('semibold') }]}>
+                    {`${p.startTime} – ${p.endTime}`}
+                  </Text>
+                  <Text style={[styles.heading, { fontFamily: font('semibold') }]}>{p.subject}</Text>
+                  {!p.isBreak ? (
+                    <Text style={[styles.mutedBody, { fontFamily: font('regular') }]}>
+                      {p.substituteName ?? p.teacherName}
+                      {p.room ? ` · ${p.room}` : ''}
+                    </Text>
+                  ) : null}
+                </SurfaceCard>
+              ))}
+            </>
+          ) : !hub || hub.timetable.length === 0 ? (
             <EmptyState message={t.family.noPeriodsToday} kind="calendar" />
           ) : (
             hub.timetable.map((p) => (
@@ -412,6 +483,14 @@ export default function StudentHomeScreen() {
       {data && tab === 'results' ? (
         <View style={styles.group}>
           <SectionHeader title={t.family.myResultsHeading} icon="ribbon-outline" />
+          {hub && hub.publishedResults.length > 0 ? (
+            <SecondaryButton
+              label={t.partD.downloadReportCardBtn}
+              icon="download-outline"
+              tone="soft"
+              onPress={() => void handleDownloadReportCard()}
+            />
+          ) : null}
           {!hub || hub.publishedResults.length === 0 ? (
             <EmptyState message={t.family.noResultsYet} kind="award" />
           ) : (
@@ -440,6 +519,27 @@ export default function StudentHomeScreen() {
           )}
         </View>
       ) : null}
+
+      <BottomSheet
+        visible={Boolean(docViewer)}
+        title={t.partD.downloadReportCardBtn}
+        onClose={() => setDocViewer(null)}
+      >
+        {docViewer ? (
+          <>
+            <SurfaceCard tone="soft">
+              <Text style={[styles.docMono, { fontFamily: font('regular') }]}>
+                {docViewer.content}
+              </Text>
+            </SurfaceCard>
+            <PrimaryButton
+              label={t.partD.shareOrSaveBtn}
+              icon="share-outline"
+              onPress={() => void shareOrDownloadTextDocument(docViewer.fileName, docViewer.content)}
+            />
+          </>
+        ) : null}
+      </BottomSheet>
 
       <ProfileSheet
         visible={profileOpen}
@@ -495,4 +595,6 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.xs,
   },
   rowBorder: { borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  rowGap: { flexDirection: 'row', gap: SPACING.xs },
+  docMono: { fontSize: 13, lineHeight: 20, color: COLORS.ink },
 });
