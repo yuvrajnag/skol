@@ -8,9 +8,11 @@ export default function StaffHelpScreen() {
   const { t, font } = useI18n();
 
   return (
-    <Screen title={t.signIn.helpTitle} onBack={() => router.back()}>
+    <Screen title={t.signIn.staffHelpTitle} onBack={() => router.back()}>
       <View style={styles.block}>
-        <Text style={[styles.body, { fontFamily: font('regular') }]}>{t.signIn.helpBody}</Text>
+        <Text style={[styles.body, { fontFamily: font('regular') }]}>
+          {t.signIn.staffHelpBody}
+        </Text>
       </View>
     </Screen>
   );

@@ -1,5 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { AttendanceStatus, formatINR, formatSchoolDate } from '@schoolchapter/domain';
+import {
+  AttendanceStatus,
+  formatINR,
+  formatSchoolDate,
+  formatShortSchoolDate,
+} from '@schoolchapter/domain';
 import {
   AccessDeniedState,
   BottomSheet,
@@ -15,6 +20,7 @@ import {
   PrimaryButton,
   ProfileSheet,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
   SectionHeader,
@@ -25,11 +31,12 @@ import {
   TabItem,
   TagChip,
   createModulesApi,
+  formatPaymentModeLabel,
   useApp,
   useAutoRefresh,
   useI18n,
 } from '@schoolchapter/ui';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -37,17 +44,23 @@ type OfficeTab = 'tocall' | 'fees' | 'students' | 'notices';
 
 export default function OfficeHomeScreen() {
   const router = useRouter();
+  const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
   const { api, actor, demoDate } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
 
-  const [tab, setTab] = useState<OfficeTab>('tocall');
+  const [tab, setTab] = useState<OfficeTab>(
+    tabParam === 'fees' || tabParam === 'students' || tabParam === 'notices'
+      ? tabParam
+      : 'tocall',
+  );
   const [branchName, setBranchName] = useState('');
   const [items, setItems] = useState<OfficeFollowUpItem[]>([]);
   const [ops, setOps] = useState<StaffOperationsResponse | null>(null);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -55,7 +68,7 @@ export default function OfficeHomeScreen() {
   const [payFeeId, setPayFeeId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState('1500');
   const [payMode, setPayMode] = useState<'upi' | 'cash' | 'bank'>('upi');
-  const [payRef, setPayRef] = useState('UPI-OFFICE-DEMO');
+  const [payRef, setPayRef] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Post announcement sheet
@@ -113,6 +126,7 @@ export default function OfficeHomeScreen() {
     const amt = Number(payAmount);
     if (!amt || amt <= 0) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await modApi.recordFeePayment(actor, {
         feeLedgerItemId: payFeeId,
@@ -121,8 +135,14 @@ export default function OfficeHomeScreen() {
         reference: payRef.trim() || undefined,
       });
       setPayFeeId(null);
-      setFeedback(`Payment of ${formatINR(amt)} recorded and receipt issued.`);
+      setPayRef('');
+      setFeedback(interpolate(t.office.paymentRecordedFeedback, { amount: formatINR(amt) }));
       await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleCollectPayment(),
+      });
     } finally {
       setSaving(false);
     }
@@ -131,6 +151,7 @@ export default function OfficeHomeScreen() {
   const handlePublishAnnouncement = async () => {
     if (!annTitle.trim() || !annBody.trim() || saving) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await modApi.publishAnnouncement(actor, {
         kind: 'circular',
@@ -140,17 +161,30 @@ export default function OfficeHomeScreen() {
       setAnnOpen(false);
       setAnnTitle('');
       setAnnBody('');
-      setFeedback('Announcement published to families.');
+      setFeedback(t.office.announcementPublishedFeedback);
       await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handlePublishAnnouncement(),
+      });
     } finally {
       setSaving(false);
     }
   };
 
   const handleReviewStudentLeave = async (id: string, approve: boolean) => {
-    await modApi.reviewStudentLeave(actor, id, approve);
-    setFeedback(approve ? 'Student leave approved.' : 'Student leave declined.');
-    await loadData();
+    setSaveError(null);
+    try {
+      await modApi.reviewStudentLeave(actor, id, approve);
+      setFeedback(approve ? t.office.studentLeaveApproved : t.office.studentLeaveDeclined);
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleReviewStudentLeave(id, approve),
+      });
+    }
   };
 
   const filteredStudents = (ops?.students ?? []).filter((s) => {
@@ -192,13 +226,17 @@ export default function OfficeHomeScreen() {
       refreshing={loading}
       onRefresh={() => void loadData()}
       bottomTabs={
-        <BottomTabBar
-          tabs={tabs}
-          activeKey={tab}
-          onSelect={(k) => setTab(k as OfficeTab)}
-        />
+        <BottomTabBar tabs={tabs} activeKey={tab} onSelect={(k) => setTab(k as OfficeTab)} />
       }
     >
+      {saveError ? (
+        <SaveErrorBanner
+          message={saveError.message}
+          onRetry={saveError.retry}
+          onDismiss={() => setSaveError(null)}
+        />
+      ) : null}
+
       {feedback ? (
         <SurfaceCard tone="soft">
           <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
@@ -233,7 +271,7 @@ export default function OfficeHomeScreen() {
                       {item.studentName ?? t.office.incompleteRegisterLabel}
                     </Text>
                     <Text style={[styles.meta, { fontFamily: font('regular') }]}>
-                      Class {item.sectionName}
+                      {interpolate(t.common.classWithSection, { section: item.sectionName })}
                       {item.guardianName ? ` · ${item.guardianName}` : ''}
                     </Text>
                     <Text style={[styles.asked, { fontFamily: font('medium') }]}>
@@ -253,28 +291,30 @@ export default function OfficeHomeScreen() {
 
           {ops && ops.studentLeaves.filter((l) => l.status === 'pending').length > 0 ? (
             <View style={styles.group}>
-              <SectionHeader title="Pending student leave requests" icon="calendar-outline" />
+              <SectionHeader title={t.office.pendingLeavesHeading} icon="calendar-outline" />
               {ops.studentLeaves
                 .filter((l) => l.status === 'pending')
                 .map((lr) => (
                   <SurfaceCard key={lr.id}>
                     <Text style={[styles.heading, { fontFamily: font('semibold') }]}>
-                      {lr.studentName} · Class {lr.sectionName}
+                      {`${lr.studentName} · ${interpolate(t.common.classWithSection, {
+                        section: lr.sectionName,
+                      })}`}
                     </Text>
                     <Text style={[styles.body, { fontFamily: font('regular') }]}>
-                      {lr.fromDate} — {lr.reason}
+                      {`${formatShortSchoolDate(lr.fromDate, language)} — ${lr.reason}`}
                     </Text>
                     <View style={styles.rowGap}>
                       <View style={styles.flex}>
                         <SecondaryButton
-                          label="Approve"
+                          label={t.common.approve}
                           tone="soft"
                           onPress={() => void handleReviewStudentLeave(lr.id, true)}
                         />
                       </View>
                       <View style={styles.flex}>
                         <SecondaryButton
-                          label="Decline"
+                          label={t.common.decline}
                           onPress={() => void handleReviewStudentLeave(lr.id, false)}
                         />
                       </View>
@@ -298,8 +338,10 @@ export default function OfficeHomeScreen() {
                 >
                   <View style={styles.rowText}>
                     <Text style={[styles.closedName, { fontFamily: font('medium') }]}>
-                      {item.studentName ?? t.office.incompleteRegisterLabel} · Class{' '}
-                      {item.sectionName}
+                      {`${item.studentName ?? t.office.incompleteRegisterLabel} · ${interpolate(
+                        t.common.classWithSection,
+                        { section: item.sectionName },
+                      )}`}
                     </Text>
                     {item.callOutcome ? (
                       <Text style={[styles.meta, { fontFamily: font('regular') }]}>
@@ -315,24 +357,24 @@ export default function OfficeHomeScreen() {
         </>
       ) : null}
 
-      {/* TAB 2: FEES COLLECTION & RECEIPTS */}
+      {/* TAB 2: FEES */}
       {tab === 'fees' && ops ? (
         <>
           <View style={styles.rowGap}>
             <StatTile
-              label="Collected"
+              label={t.office.collectedLabel}
               value={formatINR(ops.finance.totalCollected)}
               tone="good"
             />
             <StatTile
-              label="Outstanding"
+              label={t.office.outstandingLabel}
               value={formatINR(ops.finance.totalOutstanding)}
               tone="warn"
             />
           </View>
 
           <View style={styles.group}>
-            <SectionHeader title="Student fee accounts" icon="wallet-outline" />
+            <SectionHeader title={t.office.studentFeeAccounts} icon="wallet-outline" />
             {ops.finance.feeItems.map((f) => (
               <SurfaceCard key={f.id}>
                 <View style={styles.betweenRow}>
@@ -341,7 +383,10 @@ export default function OfficeHomeScreen() {
                       {f.studentName}
                     </Text>
                     <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                      ID {f.admissionId} · Class {f.sectionName} · {f.feeHead}
+                      {`${interpolate(t.common.idWithValue, { id: f.admissionId })} · ${interpolate(
+                        t.common.classWithSection,
+                        { section: f.sectionName },
+                      )} · ${f.feeHead}`}
                     </Text>
                   </View>
                   <Text style={[styles.amount, { fontFamily: font('bold') }]}>
@@ -351,7 +396,7 @@ export default function OfficeHomeScreen() {
 
                 {f.disputedReference ? (
                   <TagChip
-                    label={`Parent reported paid · Ref ${f.disputedReference}`}
+                    label={interpolate(t.office.parentReportedPaid, { ref: f.disputedReference })}
                     icon="alert-circle"
                     tone="warn"
                   />
@@ -359,7 +404,9 @@ export default function OfficeHomeScreen() {
 
                 {f.balance > 0 ? (
                   <SecondaryButton
-                    label={`Record payment (${formatINR(f.balance)} due)`}
+                    label={interpolate(t.office.recordPaymentWithDue, {
+                      amount: formatINR(f.balance),
+                    })}
                     icon="receipt-outline"
                     tone="soft"
                     onPress={() => {
@@ -368,7 +415,7 @@ export default function OfficeHomeScreen() {
                     }}
                   />
                 ) : (
-                  <TagChip label="Paid in full" icon="checkmark-circle" tone="good" />
+                  <TagChip label={t.office.paidInFull} icon="checkmark-circle" tone="good" />
                 )}
               </SurfaceCard>
             ))}
@@ -380,7 +427,7 @@ export default function OfficeHomeScreen() {
       {tab === 'students' && ops ? (
         <>
           <SecondaryButton
-            label="Bulk CSV Student Import & Calendar"
+            label={t.office.bulkImportBtn}
             icon="cloud-upload-outline"
             tone="soft"
             onPress={() => router.push('/tools?initialTab=import')}
@@ -390,7 +437,7 @@ export default function OfficeHomeScreen() {
             <TextInput
               value={search}
               onChangeText={setSearch}
-              placeholder="Search student name, ID (00071), class"
+              placeholder={t.office.searchStudentsPlaceholder}
               placeholderTextColor={COLORS.muted}
               style={[styles.searchInput, { fontFamily: font('regular') }]}
             />
@@ -408,11 +455,16 @@ export default function OfficeHomeScreen() {
                     {st.fullName}
                   </Text>
                   <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                    ID {st.admissionId} · Class {st.sectionName} · Roll {st.rollNumber}
+                    {`${interpolate(t.common.idWithValue, { id: st.admissionId })} · ${interpolate(
+                      t.common.classWithSection,
+                      { section: st.sectionName },
+                    )} · ${interpolate(t.common.rollWithValue, { roll: st.rollNumber })}`}
                   </Text>
                   {st.feeBalance > 0 ? (
                     <Text style={[styles.outcomeNote, { fontFamily: font('medium') }]}>
-                      Fee due: {formatINR(st.feeBalance)}
+                      {interpolate(t.office.feeDueWithAmount, {
+                        amount: formatINR(st.feeBalance),
+                      })}
                     </Text>
                   ) : null}
                 </View>
@@ -427,7 +479,7 @@ export default function OfficeHomeScreen() {
       {tab === 'notices' && ops ? (
         <>
           <PrimaryButton
-            label="Post announcement"
+            label={t.office.postAnnouncementBtn}
             icon="megaphone-outline"
             onPress={() => setAnnOpen(true)}
           />
@@ -435,7 +487,11 @@ export default function OfficeHomeScreen() {
             {ops.announcements.map((a) => (
               <SurfaceCard key={a.id}>
                 <TagChip
-                  label={a.kind === 'event' ? `Event · ${a.rsvpCount} RSVP` : 'Circular'}
+                  label={
+                    a.kind === 'event'
+                      ? interpolate(t.office.eventWithRsvp, { count: a.rsvpCount })
+                      : t.family.circularTag
+                  }
                   tone={a.kind === 'event' ? 'orange' : 'info'}
                 />
                 <Text style={[styles.heading, { fontFamily: font('semibold') }]}>{a.title}</Text>
@@ -449,11 +505,11 @@ export default function OfficeHomeScreen() {
       {/* Record Fee Payment Sheet */}
       <BottomSheet
         visible={Boolean(payFeeId)}
-        title="Record fee payment"
+        title={t.office.recordFeePaymentTitle}
         onClose={() => setPayFeeId(null)}
       >
         <FormField
-          label="Amount (₹)"
+          label={t.office.amountInrLabel}
           value={payAmount}
           onChangeText={setPayAmount}
           keyboardType="numeric"
@@ -462,16 +518,20 @@ export default function OfficeHomeScreen() {
           {(['upi', 'cash', 'bank'] as const).map((m) => (
             <View key={m} style={styles.flex}>
               <SecondaryButton
-                label={m.toUpperCase()}
+                label={formatPaymentModeLabel(m, t)}
                 selected={payMode === m}
                 onPress={() => setPayMode(m)}
               />
             </View>
           ))}
         </View>
-        <FormField label="Reference (optional)" value={payRef} onChangeText={setPayRef} />
+        <FormField
+          label={t.office.referenceOptionalLabel}
+          value={payRef}
+          onChangeText={setPayRef}
+        />
         <PrimaryButton
-          label="Save & issue receipt"
+          label={t.office.saveIssueReceiptBtn}
           loading={saving}
           onPress={() => void handleCollectPayment()}
         />
@@ -480,13 +540,18 @@ export default function OfficeHomeScreen() {
       {/* Post Announcement Sheet */}
       <BottomSheet
         visible={annOpen}
-        title="Post school circular"
+        title={t.office.postCircularTitle}
         onClose={() => setAnnOpen(false)}
       >
-        <FormField label="Title" value={annTitle} onChangeText={setAnnTitle} />
-        <FormField label="Message" value={annBody} onChangeText={setAnnBody} multiline />
+        <FormField label={t.office.titleLabel} value={annTitle} onChangeText={setAnnTitle} />
+        <FormField
+          label={t.office.messageLabel}
+          value={annBody}
+          onChangeText={setAnnBody}
+          multiline
+        />
         <PrimaryButton
-          label="Send to branch families"
+          label={t.office.sendToBranchFamilies}
           loading={saving}
           onPress={() => void handlePublishAnnouncement()}
         />

@@ -1,4 +1,4 @@
-import { AttendanceStatus, formatINR } from '@schoolchapter/domain';
+import { AttendanceStatus, formatINR, formatShortSchoolDate } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
   ApiRequestError,
@@ -12,6 +12,7 @@ import {
   LoadingState,
   PrimaryButton,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
   SectionHeader,
@@ -20,6 +21,15 @@ import {
   SurfaceCard,
   TagChip,
   createExtendedApi,
+  formatAttendanceStatusLabel,
+  formatDeliveryStatusLabel,
+  formatLanguageName,
+  formatMarkOutcomeLabel,
+  formatMarkStatusLabel,
+  formatNoticeTypeLabel,
+  formatPaymentModeLabel,
+  formatRemarkCategoryLabel,
+  formatRemarkVisibilityLabel,
   useApp,
   useAutoRefresh,
   useI18n,
@@ -28,30 +38,32 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-const TABS = [
-  'Overview',
-  'Profile',
-  'Attendance',
-  'Learning',
-  'Results',
-  'Finance',
-  'Communication',
-  'Development',
+const TAB_KEYS = [
+  'overview',
+  'profile',
+  'attendance',
+  'learning',
+  'results',
+  'finance',
+  'communication',
+  'development',
 ] as const;
-type StudentTab = (typeof TABS)[number];
+type StudentTab = (typeof TAB_KEYS)[number];
 
 export default function Student360Screen() {
   const router = useRouter();
   const { studentId } = useLocalSearchParams<{ studentId: string }>();
   const { api, actor, demoDate } = useApp();
-  const { font } = useI18n();
+  const { language, t, font, interpolate } = useI18n();
   const extApi = useMemo(() => createExtendedApi(api), [api]);
 
-  const [tab, setTab] = useState<StudentTab>('Overview');
+  const [tab, setTab] = useState<StudentTab>('overview');
   const [data, setData] = useState<Student360Response | null>(null);
   const [loading, setLoading] = useState(true);
   const [accessDenied, setAccessDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   // Add remark sheet
   const [remarkOpen, setRemarkOpen] = useState(false);
@@ -71,18 +83,19 @@ export default function Student360Screen() {
       if (err instanceof ApiRequestError && err.status === 403) {
         setAccessDenied(true);
       } else {
-        setError(err instanceof Error ? err.message : 'Could not load student profile');
+        setError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
       }
     } finally {
       setLoading(false);
     }
-  }, [actor, demoDate, extApi, studentId]);
+  }, [actor, demoDate, extApi, studentId, t.common.serverUnreachableBody]);
 
   useAutoRefresh(load, Boolean(actor && studentId), 0);
 
   const handleSaveRemark = async () => {
     if (!actor || !studentId || remarkText.trim().length < 3 || saving) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await extApi.addStudentRemark(actor, {
         studentId,
@@ -92,7 +105,13 @@ export default function Student360Screen() {
       });
       setRemarkOpen(false);
       setRemarkText('');
+      setFeedback(t.student360.remarkSavedFeedback);
       await load();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleSaveRemark(),
+      });
     } finally {
       setSaving(false);
     }
@@ -106,8 +125,38 @@ export default function Student360Screen() {
     );
   }
 
+  const tabLabels: Record<StudentTab, string> = {
+    overview: t.student360.tabOverview,
+    profile: t.student360.tabProfile,
+    attendance: t.student360.tabAttendance,
+    learning: t.student360.tabLearning,
+    results: t.student360.tabResults,
+    finance: t.student360.tabFinance,
+    communication: t.student360.tabCommunication,
+    development: t.student360.tabDevelopment,
+  };
+
   return (
-    <Screen title={data?.student.fullName ?? 'Student 360°'} onBack={() => router.back()}>
+    <Screen
+      title={data?.student.fullName ?? t.student360.titleFallback}
+      onBack={() => router.back()}
+    >
+      {saveError ? (
+        <SaveErrorBanner
+          message={saveError.message}
+          onRetry={saveError.retry}
+          onDismiss={() => setSaveError(null)}
+        />
+      ) : null}
+
+      {feedback ? (
+        <SurfaceCard tone="soft">
+          <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
+            {feedback}
+          </Text>
+        </SurfaceCard>
+      ) : null}
+
       {loading && !data ? <LoadingState /> : null}
       {error && !data ? <ErrorState message={error} onRetry={() => void load()} /> : null}
 
@@ -118,14 +167,13 @@ export default function Student360Screen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.tabStrip}
           >
-            {TABS.map((tName) => {
-              // Hide Finance tab from teachers (private fee data out of classroom views)
-              if (tName === 'Finance' && !data.finance) return null;
-              const active = tab === tName;
+            {TAB_KEYS.map((key) => {
+              if (key === 'finance' && !data.finance) return null;
+              const active = tab === key;
               return (
                 <Pressable
-                  key={tName}
-                  onPress={() => setTab(tName)}
+                  key={key}
+                  onPress={() => setTab(key)}
                   style={[styles.pillTab, active && styles.pillTabActive]}
                 >
                   <Text
@@ -137,20 +185,23 @@ export default function Student360Screen() {
                       },
                     ]}
                   >
-                    {tName}
+                    {tabLabels[key]}
                   </Text>
                 </Pressable>
               );
             })}
           </ScrollView>
 
-          {tab === 'Overview' ? (
+          {tab === 'overview' ? (
             <SurfaceCard>
               <Text style={[styles.muted, { fontFamily: font('regular') }]}>
-                {data.branchName} · {data.gradeName} ({data.sectionName}) · Roll {data.rollNumber}
+                {`${data.branchName} · ${data.gradeName} (${data.sectionName}) · ${interpolate(
+                  t.common.rollWithValue,
+                  { roll: data.rollNumber },
+                )}`}
               </Text>
               <Text style={[styles.muted, { fontFamily: font('regular') }]}>
-                Admission ID: {data.student.admissionId}
+                {interpolate(t.student360.admissionWithId, { id: data.student.admissionId })}
               </Text>
               <StatusPill
                 status={(data.attendance?.status as AttendanceStatus) ?? 'unmarked'}
@@ -158,48 +209,58 @@ export default function Student360Screen() {
               />
               {data.finance ? (
                 <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                  Fee balance:{' '}
-                  {formatINR(data.finance.items.reduce((s, f) => s + f.balance, 0))}
+                  {interpolate(t.student360.feeBalanceWithAmount, {
+                    amount: formatINR(data.finance.items.reduce((s, f) => s + f.balance, 0)),
+                  })}
                 </Text>
               ) : null}
             </SurfaceCard>
           ) : null}
 
-          {tab === 'Profile' ? (
+          {tab === 'profile' ? (
             <SurfaceCard>
-              <SectionHeader title="Enrolment & verified guardians" icon="person-outline" />
+              <SectionHeader title={t.student360.enrolmentGuardians} icon="person-outline" />
               <Text style={[styles.body, { fontFamily: font('regular') }]}>
-                Admission ID: {data.student.admissionId} · Active since {data.enrolmentStartDate}
+                {interpolate(t.student360.activeSince, {
+                  id: data.student.admissionId,
+                  date: formatShortSchoolDate(data.enrolmentStartDate, language),
+                })}
               </Text>
               {data.guardians.map((g, i) => (
                 <View key={i} style={styles.rowBorderPad}>
                   <Text style={[styles.body, { fontFamily: font('semibold') }]}>{g.name}</Text>
                   <Text style={[styles.muted, { fontFamily: font('regular') }]}>
-                    {g.relationship} · {g.verified ? 'Verified' : 'Pending'} · Language:{' '}
-                    {g.language.toUpperCase()}
+                    {interpolate(t.student360.guardianMeta, {
+                      rel: g.relationship,
+                      verified: g.verified ? t.common.verified : t.common.pending,
+                      lang: formatLanguageName(g.language, t),
+                    })}
                   </Text>
                 </View>
               ))}
             </SurfaceCard>
           ) : null}
 
-          {tab === 'Attendance' ? (
+          {tab === 'attendance' ? (
             <View style={styles.group}>
               <SurfaceCard>
-                <SectionHeader title="Today’s attendance" icon="checkmark-circle-outline" />
+                <SectionHeader
+                  title={t.student360.todayAttendance}
+                  icon="checkmark-circle-outline"
+                />
                 <StatusPill
                   status={(data.attendance?.status as AttendanceStatus) ?? 'unmarked'}
                   size="large"
                 />
               </SurfaceCard>
-              <SectionHeader title="Correction history" icon="time-outline" />
+              <SectionHeader title={t.student360.correctionHistory} icon="time-outline" />
               {data.revisions.length === 0 ? (
-                <EmptyState message="No attendance corrections recorded." />
+                <EmptyState message={t.student360.noCorrections} />
               ) : (
                 data.revisions.map((r) => (
                   <SurfaceCard key={r.id}>
                     <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                      {r.previousStatus} → {r.newStatus}
+                      {`${formatAttendanceStatusLabel(r.previousStatus, t)} → ${formatAttendanceStatusLabel(r.newStatus, t)}`}
                     </Text>
                     <Text style={[styles.muted, { fontFamily: font('regular') }]}>{r.reason}</Text>
                   </SurfaceCard>
@@ -208,19 +269,21 @@ export default function Student360Screen() {
             </View>
           ) : null}
 
-          {tab === 'Learning' ? (
+          {tab === 'learning' ? (
             <View style={styles.group}>
-              <SectionHeader title="Recent lessons & homework" icon="book-outline" />
+              <SectionHeader title={t.student360.recentLessons} icon="book-outline" />
               {data.lessons.length === 0 ? (
-                <EmptyState message="No lessons posted for this section yet." />
+                <EmptyState message={t.student360.noSectionLessons} />
               ) : (
                 data.lessons.map((l) => (
                   <SurfaceCard key={l.id}>
                     <TagChip label={l.subject} tone="orange" />
-                    <Text style={[styles.heading, { fontFamily: font('semibold') }]}>{l.topic}</Text>
+                    <Text style={[styles.heading, { fontFamily: font('semibold') }]}>
+                      {l.topic}
+                    </Text>
                     {l.homeworkTitle ? (
                       <Text style={[styles.muted, { fontFamily: font('regular') }]}>
-                        Homework: {l.homeworkTitle}
+                        {interpolate(t.teacher.homeworkWithTitle, { title: l.homeworkTitle })}
                       </Text>
                     ) : null}
                   </SurfaceCard>
@@ -229,25 +292,27 @@ export default function Student360Screen() {
             </View>
           ) : null}
 
-          {tab === 'Results' ? (
+          {tab === 'results' ? (
             <View style={styles.group}>
-              <SectionHeader title="Assessment marks" icon="ribbon-outline" />
+              <SectionHeader title={t.student360.assessmentMarks} icon="ribbon-outline" />
               {data.results.length === 0 ? (
-                <EmptyState message="No exam marks recorded yet." />
+                <EmptyState message={t.student360.noExamMarks} />
               ) : (
                 data.results.map((r) => (
                   <SurfaceCard key={r.id}>
                     <View style={styles.between}>
-                      <Text style={[styles.heading, { fontFamily: font('semibold') }]}>
-                        {r.examName} · {r.subject}
+                      <Text style={[styles.heading, { fontFamily: font('semibold'), flex: 1 }]}>
+                        {`${r.examName} · ${r.subject}`}
                       </Text>
                       <TagChip
-                        label={r.status}
+                        label={formatMarkStatusLabel(r.status, t)}
                         tone={r.status === 'published' ? 'good' : 'warn'}
                       />
                     </View>
                     <Text style={[styles.body, { fontFamily: font('bold') }]}>
-                      {r.outcome === 'scored' ? `${r.marksObtained}/${r.maxMarks}` : r.outcome}
+                      {r.outcome === 'scored'
+                        ? `${r.marksObtained}/${r.maxMarks}`
+                        : formatMarkOutcomeLabel(r.outcome, t)}
                     </Text>
                   </SurfaceCard>
                 ))
@@ -255,39 +320,53 @@ export default function Student360Screen() {
             </View>
           ) : null}
 
-          {tab === 'Finance' && data.finance ? (
+          {tab === 'finance' && data.finance ? (
             <View style={styles.group}>
-              <SectionHeader title="Fee schedule & receipts" icon="wallet-outline" />
+              <SectionHeader title={t.student360.feeScheduleReceipts} icon="wallet-outline" />
               {data.finance.items.map((f) => (
                 <SurfaceCard key={f.id}>
                   <Text style={[styles.heading, { fontFamily: font('semibold') }]}>
                     {f.feeHead}
                   </Text>
                   <Text style={[styles.body, { fontFamily: font('bold') }]}>
-                    Balance: {formatINR(f.balance)} (Due {f.dueDate})
+                    {interpolate(t.student360.balanceDueLine, {
+                      amount: formatINR(f.balance),
+                      date: formatShortSchoolDate(f.dueDate, language),
+                    })}
                   </Text>
                 </SurfaceCard>
               ))}
               {data.finance.receipts.map((r) => (
                 <SurfaceCard key={r.id}>
                   <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                    Receipt {r.receiptNumber} · {formatINR(r.amount)} ({r.mode.toUpperCase()})
+                    {interpolate(t.student360.receiptLine, {
+                      num: r.receiptNumber,
+                      amount: formatINR(r.amount),
+                      mode: formatPaymentModeLabel(r.mode, t),
+                    })}
                   </Text>
                 </SurfaceCard>
               ))}
             </View>
           ) : null}
 
-          {tab === 'Communication' ? (
+          {tab === 'communication' ? (
             <View style={styles.group}>
-              <SectionHeader title="Notices & office follow-ups" icon="mail-outline" />
+              <SectionHeader title={t.student360.noticesFollowUps} icon="mail-outline" />
               {data.notices.length === 0 ? (
-                <EmptyState message="No notices sent for this student." />
+                <EmptyState message={t.student360.noStudentNotices} />
               ) : (
                 data.notices.map((n) => (
                   <SurfaceCard key={n.id}>
-                    <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                      {n.type} ({n.deliveryStatus}) · {n.date}
+                    <View style={styles.between}>
+                      <TagChip
+                        label={formatNoticeTypeLabel(n.type, t)}
+                        tone={n.type === 'absence_correction' ? 'good' : 'danger'}
+                      />
+                      <TagChip label={formatDeliveryStatusLabel(n.deliveryStatus, t)} />
+                    </View>
+                    <Text style={[styles.muted, { fontFamily: font('medium') }]}>
+                      {formatShortSchoolDate(n.date, language)}
                     </Text>
                   </SurfaceCard>
                 ))
@@ -295,22 +374,25 @@ export default function Student360Screen() {
             </View>
           ) : null}
 
-          {tab === 'Development' ? (
+          {tab === 'development' ? (
             <View style={styles.group}>
               <SecondaryButton
-                label="Add remark / achievement"
+                label={t.student360.addRemarkBtn}
                 icon="star-outline"
                 tone="soft"
                 onPress={() => setRemarkOpen(true)}
               />
               {data.remarks.length === 0 ? (
-                <EmptyState message="No remarks recorded yet." />
+                <EmptyState message={t.hub.noRemarksYet} />
               ) : (
                 data.remarks.map((r) => (
                   <SurfaceCard key={r.id}>
                     <View style={styles.between}>
-                      <TagChip label={r.category} tone="orange" />
-                      <TagChip label={r.visibility.replace('_', ' ')} tone="neutral" />
+                      <TagChip label={formatRemarkCategoryLabel(r.category, t)} tone="orange" />
+                      <TagChip
+                        label={formatRemarkVisibilityLabel(r.visibility, t)}
+                        tone="neutral"
+                      />
                     </View>
                     <Text style={[styles.body, { fontFamily: font('regular') }]}>{r.text}</Text>
                   </SurfaceCard>
@@ -323,14 +405,20 @@ export default function Student360Screen() {
 
       <BottomSheet
         visible={remarkOpen}
-        title="Add student remark"
+        title={t.student360.addRemarkTitle}
         onClose={() => setRemarkOpen(false)}
       >
         <View style={styles.rowGap}>
           {(['staff_only', 'guardian_only', 'student_visible'] as const).map((v) => (
             <View key={v} style={styles.flex}>
               <SecondaryButton
-                label={v === 'staff_only' ? 'Staff' : v === 'guardian_only' ? 'Parent' : 'All'}
+                label={
+                  v === 'staff_only'
+                    ? t.student360.visStaffShort
+                    : v === 'guardian_only'
+                      ? t.student360.visParentShort
+                      : t.student360.visAllShort
+                }
                 selected={remarkVis === v}
                 onPress={() => setRemarkVis(v)}
               />
@@ -338,14 +426,14 @@ export default function Student360Screen() {
           ))}
         </View>
         <FormField
-          label="Remark"
+          label={t.teacher.remarkLabel}
           value={remarkText}
           onChangeText={setRemarkText}
-          placeholder="Never auto-published on report cards"
+          placeholder={t.student360.remarkPlaceholder}
           multiline
         />
         <PrimaryButton
-          label="Save remark"
+          label={t.student360.saveRemarkBtn}
           loading={saving}
           disabled={remarkText.trim().length < 3}
           onPress={() => void handleSaveRemark()}
@@ -359,7 +447,12 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   group: { gap: LAYOUT.insideGap },
   rowGap: { flexDirection: 'row', gap: SPACING.xs },
-  between: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: SPACING.xs },
+  between: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: SPACING.xs,
+  },
   tabStrip: { gap: SPACING.xs, paddingBottom: SPACING.xs },
   pillTab: {
     minHeight: 40,

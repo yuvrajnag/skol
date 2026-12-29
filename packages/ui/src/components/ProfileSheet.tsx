@@ -22,7 +22,7 @@ export function ProfileSheet({
   onSignedOut: () => void;
   onOpenPreview?: () => void;
 }) {
-  const { language, setLanguage, t, font } = useI18n();
+  const { language, setLanguage, t, font, interpolate } = useI18n();
   const {
     api,
     session,
@@ -52,7 +52,7 @@ export function ProfileSheet({
   const handleDispatchNotices = async () => {
     try {
       const res = await api.devDispatchNoticesNow();
-      setDevMessage(`Sent ${res.sentCount} queued notice(s).`);
+      setDevMessage(interpolate(t.common.sentQueuedNoticesMsg, { count: res.sentCount }));
       triggerRefresh();
     } catch {
       setDevMessage(t.common.serverUnreachableTitle);
@@ -62,7 +62,7 @@ export function ProfileSheet({
   const handleReset = async (nextForty = includeFortyStudents) => {
     try {
       await api.devReset({ demoDate, includeFortyStudentSection: nextForty });
-      setDevMessage('Demo data reset.');
+      setDevMessage(t.common.demoDataReset);
       triggerRefresh();
     } catch {
       setDevMessage(t.common.serverUnreachableTitle);
@@ -73,7 +73,9 @@ export function ProfileSheet({
     const nextDate = demoDate === '2027-07-12' ? '2027-07-13' : '2027-07-12';
     try {
       await api.devSetDemoDate(nextDate);
-      setDevMessage(`Date set to ${nextDate}`);
+      setDevMessage(
+        interpolate(t.common.demoDateUpdated, { date: formatSchoolDate(nextDate, language) }),
+      );
       triggerRefresh();
     } catch {
       setDevMessage(t.common.serverUnreachableTitle);
@@ -166,7 +168,7 @@ export function ProfileSheet({
               label={t.common.applyUrl}
               onPress={() => {
                 void setServerUrl(urlInput);
-                setDevMessage('Server address updated.');
+                setDevMessage(t.common.serverUrlUpdated);
               }}
             />
           </View>

@@ -6,6 +6,7 @@ import {
   formatAttendanceRate,
   formatINR,
   formatSchoolDate,
+  formatShortSchoolDate,
 } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
@@ -19,6 +20,7 @@ import {
   PrimaryButton,
   ProfileSheet,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
   SectionHeader,
@@ -28,11 +30,14 @@ import {
   TabItem,
   TagChip,
   createModulesApi,
+  formatLeaveStatusLabel,
+  formatLeaveTypeLabel,
+  formatPayslipApprovalLabel,
   useApp,
   useAutoRefresh,
   useI18n,
 } from '@schoolchapter/ui';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -40,17 +45,23 @@ type LeadershipTab = 'overview' | 'money' | 'academics' | 'people';
 
 export default function LeadershipHomeScreen() {
   const router = useRouter();
+  const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
   const { api, actor, demoDate } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
 
-  const [tab, setTab] = useState<LeadershipTab>('overview');
+  const [tab, setTab] = useState<LeadershipTab>(
+    tabParam === 'money' || tabParam === 'academics' || tabParam === 'people'
+      ? tabParam
+      : 'overview',
+  );
   const [orgSummary, setOrgSummary] = useState<OrganisationAttendanceSummary | null>(null);
   const [branchSummary, setBranchSummary] = useState<BranchAttendanceSummary | null>(null);
   const [ops, setOps] = useState<StaffOperationsResponse | null>(null);
   const [isSingleBranch, setIsSingleBranch] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -108,43 +119,78 @@ export default function LeadershipHomeScreen() {
     orgSummary && isSingleBranch ? orgSummary.branches[0]?.sections ?? [] : [];
 
   const handlePublishMarks = async (sectionId: string, examName: string, subject: string) => {
-    await modApi.publishExamMarks(actor, { sectionId, examName, subject });
-    setFeedback(`Published ${examName} · ${subject} to families.`);
-    await loadData();
+    setSaveError(null);
+    try {
+      await modApi.publishExamMarks(actor, { sectionId, examName, subject });
+      setFeedback(
+        interpolate(t.leadership.publishedMarksFeedback, { exam: examName, subject }),
+      );
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handlePublishMarks(sectionId, examName, subject),
+      });
+    }
   };
 
   const handleReviewStaffLeave = async (leaveId: string, approve: boolean) => {
-    await modApi.reviewStaffLeave(actor, leaveId, approve);
-    setFeedback(
-      approve
-        ? 'Leave approved. Affected periods are now flagged for substitute cover.'
-        : 'Leave request declined.',
-    );
-    await loadData();
+    setSaveError(null);
+    try {
+      await modApi.reviewStaffLeave(actor, leaveId, approve);
+      setFeedback(
+        approve ? t.leadership.leaveApprovedFeedback : t.leadership.leaveDeclinedFeedback,
+      );
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleReviewStaffLeave(leaveId, approve),
+      });
+    }
   };
 
   const handleAssignSubstitute = async (periodId: string, substitutePersonId: string) => {
-    await modApi.assignSubstitute(actor, { periodId, substitutePersonId });
-    setFeedback('Substitute assigned and timetable updated everywhere.');
-    await loadData();
+    setSaveError(null);
+    try {
+      await modApi.assignSubstitute(actor, { periodId, substitutePersonId });
+      setFeedback(t.leadership.substituteAssignedFeedback);
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleAssignSubstitute(periodId, substitutePersonId),
+      });
+    }
   };
 
-  const handlePayslipAction = async (
-    payslipId: string,
-    action: 'release' | 'mark_paid',
-  ) => {
-    await modApi.updatePayslip(actor, payslipId, {
-      action,
-      paymentReference: action === 'mark_paid' ? 'DEMO-NEFT-SETTLED' : undefined,
-    });
-    setFeedback(action === 'release' ? 'Payslip released privately to employee.' : 'Marked settled.');
-    await loadData();
+  const handlePayslipAction = async (payslipId: string, action: 'release' | 'mark_paid') => {
+    setSaveError(null);
+    try {
+      await modApi.updatePayslip(actor, payslipId, {
+        action,
+        paymentReference: action === 'mark_paid' ? 'NEFT-SETTLED' : undefined,
+      });
+      setFeedback(
+        action === 'release'
+          ? t.leadership.payslipReleasedFeedback
+          : t.leadership.payslipSettledFeedback,
+      );
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handlePayslipAction(payslipId, action),
+      });
+    }
   };
 
+  const pendingExamSheetsCount =
+    ops?.submittedExamGroups.filter((g) => g.pendingCount > 0).length ?? 0;
   const pendingAttentionCount =
     (ops?.people.uncoveredPeriods.length ?? 0) +
     (ops?.people.staffLeaves.filter((l) => l.status === 'pending').length ?? 0) +
-    (ops?.submittedExamGroups.filter((g) => g.pendingCount > 0).length ?? 0);
+    pendingExamSheetsCount;
 
   const tabs: TabItem[] = [
     { key: 'overview', label: t.tabs.overview, icon: 'grid-outline', activeIcon: 'grid' },
@@ -154,7 +200,7 @@ export default function LeadershipHomeScreen() {
       label: t.tabs.academics,
       icon: 'ribbon-outline',
       activeIcon: 'ribbon',
-      badgeCount: ops?.submittedExamGroups.filter((g) => g.pendingCount > 0).length ?? 0,
+      badgeCount: pendingExamSheetsCount,
     },
     {
       key: 'people',
@@ -182,6 +228,14 @@ export default function LeadershipHomeScreen() {
         />
       }
     >
+      {saveError ? (
+        <SaveErrorBanner
+          message={saveError.message}
+          onRetry={saveError.retry}
+          onDismiss={() => setSaveError(null)}
+        />
+      ) : null}
+
       {feedback ? (
         <SurfaceCard tone="soft">
           <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
@@ -195,7 +249,7 @@ export default function LeadershipHomeScreen() {
         <ErrorState message={error} onRetry={() => void loadData()} />
       ) : null}
 
-      {/* TAB 1: OVERVIEW (Attendance Hero + Needs Attention + Branch/Section Drill-Down) */}
+      {/* TAB 1: OVERVIEW */}
       {tab === 'overview' && activeCounts ? (
         <>
           <View style={styles.heroBlock}>
@@ -223,27 +277,46 @@ export default function LeadershipHomeScreen() {
 
           {pendingAttentionCount > 0 ? (
             <SurfaceCard tone="soft">
-              <SectionHeader title="Needs attention" icon="alert-circle-outline" />
+              <SectionHeader title={t.leadership.needsAttention} icon="alert-circle-outline" />
               {ops?.people.uncoveredPeriods.length ? (
                 <Pressable onPress={() => setTab('people')}>
-                  <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
-                    • {ops.people.uncoveredPeriods.length} uncovered period(s) need a substitute →
+                  <Text
+                    style={[
+                      styles.body,
+                      { fontFamily: font('semibold'), color: COLORS.orangeAction },
+                    ]}
+                  >
+                    {interpolate(t.leadership.uncoveredAttention, {
+                      count: ops.people.uncoveredPeriods.length,
+                    })}
                   </Text>
                 </Pressable>
               ) : null}
               {ops?.people.staffLeaves.filter((l) => l.status === 'pending').length ? (
                 <Pressable onPress={() => setTab('people')}>
-                  <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
-                    • {ops.people.staffLeaves.filter((l) => l.status === 'pending').length} staff
-                    leave request(s) awaiting approval →
+                  <Text
+                    style={[
+                      styles.body,
+                      { fontFamily: font('semibold'), color: COLORS.orangeAction },
+                    ]}
+                  >
+                    {interpolate(t.leadership.staffLeavesAttention, {
+                      count: ops.people.staffLeaves.filter((l) => l.status === 'pending').length,
+                    })}
                   </Text>
                 </Pressable>
               ) : null}
-              {ops?.submittedExamGroups.filter((g) => g.pendingCount > 0).length ? (
+              {pendingExamSheetsCount > 0 ? (
                 <Pressable onPress={() => setTab('academics')}>
-                  <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
-                    • {ops.submittedExamGroups.filter((g) => g.pendingCount > 0).length} exam sheet(s)
-                    ready to publish →
+                  <Text
+                    style={[
+                      styles.body,
+                      { fontFamily: font('semibold'), color: COLORS.orangeAction },
+                    ]}
+                  >
+                    {interpolate(t.leadership.examSheetsAttention, {
+                      count: pendingExamSheetsCount,
+                    })}
                   </Text>
                 </Pressable>
               ) : null}
@@ -253,14 +326,14 @@ export default function LeadershipHomeScreen() {
           <View style={styles.rowGap}>
             <View style={styles.flex}>
               <SecondaryButton
-                label="Calendar & Syllabus"
+                label={t.leadership.calendarSyllabusBtn}
                 icon="calendar-outline"
                 onPress={() => router.push('/tools?initialTab=academics')}
               />
             </View>
             <View style={styles.flex}>
               <SecondaryButton
-                label="Import, WhatsApp & Settings"
+                label={t.leadership.importWhatsappSettingsBtn}
                 icon="settings-outline"
                 onPress={() => router.push('/tools?initialTab=admin')}
               />
@@ -271,7 +344,10 @@ export default function LeadershipHomeScreen() {
             <StatTile label={t.status.unmarked} value={String(activeCounts.unmarked)} />
             <StatTile label={t.status.absent} value={String(activeCounts.absent)} tone="danger" />
             <StatTile label={t.status.late} value={String(activeCounts.late)} tone="warn" />
-            <StatTile label={t.status.approved_leave} value={String(activeCounts.approvedLeave)} />
+            <StatTile
+              label={t.status.approved_leave}
+              value={String(activeCounts.approvedLeave)}
+            />
           </View>
 
           {orgSummary && !isSingleBranch ? (
@@ -291,11 +367,10 @@ export default function LeadershipHomeScreen() {
                       {branch.branchName}
                     </Text>
                     <Text style={[styles.rowSub, { fontFamily: font('regular') }]}>
-                      {interpolate(t.leadership.hereBig, {
+                      {`${interpolate(t.leadership.hereBig, {
                         here: branch.counts.attending,
                         total: branch.counts.enrolled,
-                      })}{' '}
-                      · {formatAttendanceRate(branch.counts.ratePercent)}
+                      })} · ${formatAttendanceRate(branch.counts.ratePercent)}`}
                     </Text>
                   </View>
                   <Ionicons name="chevron-forward" size={20} color={COLORS.orange} />
@@ -335,26 +410,32 @@ export default function LeadershipHomeScreen() {
         </>
       ) : null}
 
-      {/* TAB 2: MONEY (Fees, Collections, Dues, Expenses) */}
+      {/* TAB 2: MONEY */}
       {tab === 'money' && ops ? (
         <>
           <View style={styles.metricsGrid}>
             <StatTile
-              label="Fees collected"
+              label={t.leadership.feesCollected}
               value={formatINR(ops.finance.totalCollected)}
               tone="good"
             />
             <StatTile
-              label="Outstanding due"
+              label={t.leadership.outstandingDue}
               value={formatINR(ops.finance.totalOutstanding)}
               tone="warn"
             />
-            <StatTile label="Net billed" value={formatINR(ops.finance.totalBilled)} />
-            <StatTile label="Expenses" value={formatINR(ops.finance.totalExpenses)} />
+            <StatTile
+              label={t.leadership.netBilled}
+              value={formatINR(ops.finance.totalBilled)}
+            />
+            <StatTile
+              label={t.leadership.expensesLabel}
+              value={formatINR(ops.finance.totalExpenses)}
+            />
           </View>
 
           <View style={styles.group}>
-            <SectionHeader title="Pending student balances" icon="wallet-outline" />
+            <SectionHeader title={t.leadership.pendingStudentBalances} icon="wallet-outline" />
             {ops.finance.feeItems
               .filter((f) => f.balance > 0)
               .map((f) => (
@@ -365,7 +446,11 @@ export default function LeadershipHomeScreen() {
                         {f.studentName}
                       </Text>
                       <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
-                        {f.branchName} · Class {f.sectionName} · Due {f.dueDate}
+                        {`${f.branchName} · ${interpolate(t.common.classWithSection, {
+                          section: f.sectionName,
+                        })} · ${interpolate(t.common.dueWithDate, {
+                          date: formatShortSchoolDate(f.dueDate, language),
+                        })}`}
                       </Text>
                     </View>
                     <Text style={[styles.rateLine, { fontFamily: font('bold') }]}>
@@ -377,7 +462,7 @@ export default function LeadershipHomeScreen() {
           </View>
 
           <View style={styles.group}>
-            <SectionHeader title="Campus expenses" icon="receipt-outline" />
+            <SectionHeader title={t.leadership.campusExpenses} icon="receipt-outline" />
             {ops.finance.expenses.map((exp) => (
               <SurfaceCard key={exp.id}>
                 <View style={styles.betweenRow}>
@@ -386,7 +471,7 @@ export default function LeadershipHomeScreen() {
                       {exp.category}
                     </Text>
                     <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
-                      {exp.branchName} · {exp.payee} · {exp.date}
+                      {`${exp.branchName} · ${exp.payee} · ${formatShortSchoolDate(exp.date, language)}`}
                     </Text>
                   </View>
                   <Text style={[styles.body, { fontFamily: font('bold') }]}>
@@ -399,42 +484,82 @@ export default function LeadershipHomeScreen() {
         </>
       ) : null}
 
-      {/* TAB 3: ACADEMICS & REPORT CARD APPROVALS */}
+      {/* TAB 3: ACADEMICS & REPORT CARD APPROVALS (Blocks half-entered sheets & shows missing students) */}
       {tab === 'academics' && ops ? (
         <View style={styles.group}>
           <SectionHeader
-            title="Exam mark sheets & release"
-            subtitle="Approve submitted mark sheets to publish report cards to families."
+            title={t.leadership.examMarkSheetsHeading}
+            subtitle={t.leadership.examMarkSheetsSub}
             icon="ribbon-outline"
           />
           {ops.submittedExamGroups.length === 0 ? (
-            <EmptyState message="No exam sheets submitted yet." />
+            <EmptyState message={t.leadership.noExamSheetsSubmitted} />
           ) : (
-            ops.submittedExamGroups.map((g) => (
-              <SurfaceCard key={`${g.sectionId}-${g.examName}-${g.subject}`}>
-                <View style={styles.betweenRow}>
-                  <View style={styles.flex}>
-                    <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
-                      {g.examName} · {g.subject}
-                    </Text>
-                    <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
-                      {g.branchName} · Class {g.sectionName}
-                    </Text>
+            ops.submittedExamGroups.map((g) => {
+              const missing = g.missingStudents ?? [];
+              const enrolledCount = g.enrolledCount ?? g.pendingCount + g.publishedCount;
+              const enteredCount = g.enteredCount ?? g.pendingCount + g.publishedCount;
+              const isIncomplete = missing.length > 0;
+              const isPublished = g.pendingCount === 0 && !isIncomplete && g.publishedCount > 0;
+
+              return (
+                <SurfaceCard key={`${g.sectionId}-${g.examName}-${g.subject}`}>
+                  <View style={styles.betweenRow}>
+                    <View style={styles.flex}>
+                      <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
+                        {`${g.examName} · ${g.subject}`}
+                      </Text>
+                      <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
+                        {`${g.branchName} · ${interpolate(t.common.classWithSection, {
+                          section: g.sectionName,
+                        })}`}
+                      </Text>
+                    </View>
+                    <TagChip
+                      label={
+                        isPublished
+                          ? t.labels.markPublished
+                          : isIncomplete
+                            ? interpolate(t.leadership.incompleteSheetTag, {
+                                entered: enteredCount,
+                                total: enrolledCount,
+                              })
+                            : interpolate(t.leadership.awaitingPublishTag, {
+                                count: g.pendingCount,
+                              })
+                      }
+                      tone={isPublished ? 'good' : isIncomplete ? 'danger' : 'warn'}
+                    />
                   </View>
-                  <TagChip
-                    label={g.pendingCount > 0 ? `${g.pendingCount} awaiting` : 'Published'}
-                    tone={g.pendingCount > 0 ? 'warn' : 'good'}
-                  />
-                </View>
-                {g.pendingCount > 0 ? (
-                  <PrimaryButton
-                    label="Approve & publish to families"
-                    icon="checkmark-circle-outline"
-                    onPress={() => void handlePublishMarks(g.sectionId, g.examName, g.subject)}
-                  />
-                ) : null}
-              </SurfaceCard>
-            ))
+
+                  <Text style={[styles.subLine, { fontFamily: font('medium') }]}>
+                    {interpolate(t.leadership.examProgressCount, {
+                      entered: enteredCount,
+                      total: enrolledCount,
+                    })}
+                  </Text>
+
+                  {isIncomplete ? (
+                    <View style={styles.missingBox}>
+                      <Text style={[styles.missingText, { fontFamily: font('medium') }]}>
+                        {interpolate(t.leadership.missingStudentsLabel, {
+                          names: missing.join(', '),
+                        })}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {g.pendingCount > 0 ? (
+                    <PrimaryButton
+                      label={t.leadership.approvePublishBtn}
+                      icon="checkmark-circle-outline"
+                      disabled={isIncomplete}
+                      onPress={() => void handlePublishMarks(g.sectionId, g.examName, g.subject)}
+                    />
+                  ) : null}
+                </SurfaceCard>
+              );
+            })
           )}
         </View>
       ) : null}
@@ -442,20 +567,19 @@ export default function LeadershipHomeScreen() {
       {/* TAB 4: PEOPLE, SUBSTITUTES & PAYROLL */}
       {tab === 'people' && ops ? (
         <>
-          {/* Staff Leave Approvals */}
           <View style={styles.group}>
-            <SectionHeader title="Staff leave requests" icon="calendar-outline" />
+            <SectionHeader title={t.leadership.staffLeaveRequests} icon="calendar-outline" />
             {ops.people.staffLeaves.length === 0 ? (
-              <EmptyState message="No staff leave requests right now." />
+              <EmptyState message={t.leadership.noStaffLeaves} />
             ) : (
               ops.people.staffLeaves.map((lv) => (
                 <SurfaceCard key={lv.id}>
                   <View style={styles.betweenRow}>
-                    <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
-                      {lv.employeeName} · {lv.date}
+                    <Text style={[styles.rowTitle, { fontFamily: font('semibold'), flex: 1 }]}>
+                      {`${lv.employeeName} · ${formatShortSchoolDate(lv.date, language)}`}
                     </Text>
                     <TagChip
-                      label={lv.status}
+                      label={formatLeaveStatusLabel(lv.status, t)}
                       tone={
                         lv.status === 'approved'
                           ? 'good'
@@ -466,19 +590,19 @@ export default function LeadershipHomeScreen() {
                     />
                   </View>
                   <Text style={[styles.body, { fontFamily: font('regular') }]}>
-                    {lv.leaveType} leave — {lv.reason}
+                    {`${formatLeaveTypeLabel(lv.leaveType, t)} — ${lv.reason}`}
                   </Text>
                   {lv.status === 'pending' ? (
                     <View style={styles.rowGap}>
                       <View style={styles.flex}>
                         <PrimaryButton
-                          label="Approve"
+                          label={t.common.approve}
                           onPress={() => void handleReviewStaffLeave(lv.id, true)}
                         />
                       </View>
                       <View style={styles.flex}>
                         <SecondaryButton
-                          label="Decline"
+                          label={t.common.decline}
                           onPress={() => void handleReviewStaffLeave(lv.id, false)}
                         />
                       </View>
@@ -489,24 +613,28 @@ export default function LeadershipHomeScreen() {
             )}
           </View>
 
-          {/* Uncovered Periods -> Substitute Cover */}
           <View style={styles.group}>
-            <SectionHeader title="Classes needing substitute cover" icon="swap-horizontal-outline" />
+            <SectionHeader
+              title={t.leadership.uncoveredPeriodsHeading}
+              icon="swap-horizontal-outline"
+            />
             {ops.people.uncoveredPeriods.length === 0 ? (
-              <EmptyState message="All scheduled classes are covered." />
+              <EmptyState message={t.leadership.allClassesCovered} />
             ) : (
               ops.people.uncoveredPeriods.map((p) => (
                 <SurfaceCard key={p.id} tone="soft">
                   <Text style={[styles.rowTitle, { fontFamily: font('semibold') }]}>
-                    Class {p.sectionName} · {p.subject} ({p.startTime})
+                    {`${interpolate(t.common.classWithSection, { section: p.sectionName })} · ${p.subject} (${p.startTime})`}
                   </Text>
                   <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
-                    Regular teacher: {p.teacherName}
+                    {interpolate(t.leadership.regularTeacher, { name: p.teacherName })}
                   </Text>
                   {ops.people.substituteCandidates.map((cand) => (
                     <SecondaryButton
                       key={cand.personId}
-                      label={`Assign ${cand.fullName}`}
+                      label={interpolate(t.leadership.assignCandidateBtn, {
+                        name: cand.fullName,
+                      })}
                       icon="person-add-outline"
                       onPress={() => void handleAssignSubstitute(p.id, cand.personId)}
                     />
@@ -516,9 +644,8 @@ export default function LeadershipHomeScreen() {
             )}
           </View>
 
-          {/* Staff Check-ins Today */}
           <View style={styles.group}>
-            <SectionHeader title="Staff attendance today" icon="time-outline" />
+            <SectionHeader title={t.leadership.staffAttendanceToday} icon="time-outline" />
             <SurfaceCard>
               {ops.people.staffAttendance.map((sa, idx) => (
                 <View
@@ -529,25 +656,27 @@ export default function LeadershipHomeScreen() {
                     { paddingVertical: SPACING.xs },
                   ]}
                 >
-                  <View>
+                  <View style={styles.flex}>
                     <Text style={[styles.body, { fontFamily: font('semibold') }]}>
                       {sa.employeeName}
                     </Text>
                     <Text style={[styles.subLine, { fontFamily: font('regular') }]}>
-                      In {sa.checkInAt ?? '—'} · Out {sa.checkOutAt ?? 'On campus'}
+                      {interpolate(t.leadership.inOutLine, {
+                        inTime: sa.checkInAt ?? '—',
+                        outTime: sa.checkOutAt ?? t.common.onCampus,
+                      })}
                     </Text>
                   </View>
-                  <TagChip label="Attended" tone="good" />
+                  <TagChip label={t.common.attended} tone="good" />
                 </View>
               ))}
             </SurfaceCard>
           </View>
 
-          {/* Monthly Payroll (June 2027) */}
           <View style={styles.group}>
             <SectionHeader
-              title="Salary register · June 2027"
-              subtitle="Release payslip and external payment settlement are tracked separately."
+              title={t.leadership.salaryRegisterHeading}
+              subtitle={t.leadership.salaryRegisterSub}
               icon="cash-outline"
             />
             {ops.people.payslips.map((slip) => (
@@ -567,24 +696,28 @@ export default function LeadershipHomeScreen() {
                 </View>
                 <View style={styles.rowGap}>
                   <TagChip
-                    label={slip.approvalStatus}
+                    label={formatPayslipApprovalLabel(slip.approvalStatus, t)}
                     tone={slip.approvalStatus === 'released' ? 'good' : 'warn'}
                   />
                   <TagChip
-                    label={slip.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
+                    label={
+                      slip.paymentStatus === 'paid'
+                        ? t.labels.payslipPaid
+                        : t.labels.payslipUnpaid
+                    }
                     tone={slip.paymentStatus === 'paid' ? 'good' : 'warn'}
                   />
                 </View>
                 {slip.approvalStatus !== 'released' ? (
                   <SecondaryButton
-                    label="Release payslip"
+                    label={t.leadership.releasePayslipBtn}
                     tone="soft"
                     onPress={() => void handlePayslipAction(slip.id, 'release')}
                   />
                 ) : null}
                 {slip.approvalStatus === 'released' && slip.paymentStatus !== 'paid' ? (
                   <SecondaryButton
-                    label="Record external settlement (Paid)"
+                    label={t.leadership.recordSettlementBtn}
                     icon="checkmark-circle-outline"
                     onPress={() => void handlePayslipAction(slip.id, 'mark_paid')}
                   />
@@ -639,4 +772,14 @@ const styles = StyleSheet.create({
   rowTitle: { fontSize: FONT_SIZES.heading, color: COLORS.ink },
   rowSub: { fontSize: FONT_SIZES.body, color: COLORS.muted },
   rowBorder: { borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  missingBox: {
+    padding: SPACING.sm,
+    borderRadius: LAYOUT.cardRadius,
+    backgroundColor: COLORS.status.absent.bg,
+  },
+  missingText: {
+    fontSize: FONT_SIZES.label,
+    lineHeight: 20,
+    color: COLORS.status.absent.text,
+  },
 });

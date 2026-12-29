@@ -11,6 +11,7 @@ import {
   LoadingState,
   PrimaryButton,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
   StatusPill,
@@ -33,6 +34,10 @@ const STATUS_CHOICES: Exclude<AttendanceStatus, 'unmarked'>[] = [
 
 type ReasonChip = 'came_late' | 'mistake' | 'other';
 
+function makeKey(prefix: string): string {
+  return `${prefix}_${Date.now()}`;
+}
+
 export default function TeacherFixMistakeScreen() {
   const router = useRouter();
   const { sectionId } = useLocalSearchParams<{ sectionId: string }>();
@@ -44,6 +49,7 @@ export default function TeacherFixMistakeScreen() {
   const [saving, setSaving] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const [selectedStudent, setSelectedStudent] = useState<{
@@ -110,13 +116,13 @@ export default function TeacherFixMistakeScreen() {
     if (reasonText.length < 3) return;
 
     setSaving(true);
-    setError(null);
+    setSaveError(null);
     try {
       await api.correctRegisterEntry(actor, data.register.id, {
         studentId: selectedStudent.id,
         newStatus,
         reason: reasonText,
-        idempotencyKey: `fix_${data.register.id}_${selectedStudent.id}_${Date.now()}`,
+        idempotencyKey: makeKey(`fix_${data.register.id}_${selectedStudent.id}`),
       });
       setFeedback(
         interpolate(t.teacher.fixSavedMessage, {
@@ -129,7 +135,10 @@ export default function TeacherFixMistakeScreen() {
       triggerRefresh();
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleSaveFix(),
+      });
     } finally {
       setSaving(false);
     }
@@ -264,6 +273,14 @@ export default function TeacherFixMistakeScreen() {
             placeholder={t.teacher.reasonOtherPlaceholder}
             placeholderTextColor={COLORS.muted}
             style={[styles.input, { fontFamily: font('regular') }]}
+          />
+        ) : null}
+
+        {saveError ? (
+          <SaveErrorBanner
+            message={saveError.message}
+            onRetry={saveError.retry}
+            onDismiss={() => setSaveError(null)}
           />
         ) : null}
 

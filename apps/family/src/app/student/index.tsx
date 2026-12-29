@@ -12,6 +12,7 @@ import {
   LoadingState,
   ProfileSheet,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
   SectionHeader,
@@ -22,12 +23,13 @@ import {
   TabItem,
   TagChip,
   createModulesApi,
+  formatMarkOutcomeLabel,
   getStatusColors,
   useApp,
   useAutoRefresh,
   useI18n,
 } from '@schoolchapter/ui';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -39,16 +41,22 @@ type StudentTab = 'today' | 'study' | 'schedule' | 'results';
 
 export default function StudentHomeScreen() {
   const router = useRouter();
+  const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
   const { api, actor, demoDate } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
 
-  const [tab, setTab] = useState<StudentTab>('today');
+  const [tab, setTab] = useState<StudentTab>(
+    tabParam === 'study' || tabParam === 'schedule' || tabParam === 'results'
+      ? tabParam
+      : 'today',
+  );
   const [data, setData] = useState<StudentOwnDayResponse | null>(null);
   const [hub, setHub] = useState<FamilyStudentHubResponse | null>(null);
   const [checkedBag, setCheckedBag] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
 
   const loadDay = useCallback(async () => {
@@ -86,12 +94,20 @@ export default function StudentHomeScreen() {
 
   const handleToggleHomework = async (lessonPostId: string, done: boolean) => {
     if (!data) return;
-    await modApi.toggleHomeworkDone(actor, {
-      lessonPostId,
-      studentId: data.student.id,
-      done,
-    });
-    await loadDay();
+    setSaveError(null);
+    try {
+      await modApi.toggleHomeworkDone(actor, {
+        lessonPostId,
+        studentId: data.student.id,
+        done,
+      });
+      await loadDay();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleToggleHomework(lessonPostId, done),
+      });
+    }
   };
 
   const tabs: TabItem[] = [
@@ -109,20 +125,27 @@ export default function StudentHomeScreen() {
       title={data ? interpolate(t.family.studentGreeting, { name: firstName }) : ''}
       subtitle={
         data
-          ? `${data.isSingleBranch ? '' : `${data.branchName} · `}Class ${data.sectionName} · ${formatSchoolDate(demoDate, language)}`
+          ? `${data.isSingleBranch ? '' : `${data.branchName} · `}${interpolate(
+              t.common.classWithSection,
+              { section: data.sectionName },
+            )} · ${formatSchoolDate(demoDate, language)}`
           : formatSchoolDate(demoDate, language)
       }
       onOpenProfile={() => setProfileOpen(true)}
       refreshing={loading}
       onRefresh={() => void loadDay()}
       bottomTabs={
-        <BottomTabBar
-          tabs={tabs}
-          activeKey={tab}
-          onSelect={(k) => setTab(k as StudentTab)}
-        />
+        <BottomTabBar tabs={tabs} activeKey={tab} onSelect={(k) => setTab(k as StudentTab)} />
       }
     >
+      {saveError ? (
+        <SaveErrorBanner
+          message={saveError.message}
+          onRetry={saveError.retry}
+          onDismiss={() => setSaveError(null)}
+        />
+      ) : null}
+
       {loading && !data ? <LoadingState /> : null}
       {error && !data ? <ErrorState message={error} onRetry={() => void loadDay()} /> : null}
 
@@ -146,17 +169,17 @@ export default function StudentHomeScreen() {
               <View style={styles.statGrid}>
                 <Pressable style={styles.flex} onPress={() => setTab('study')}>
                   <StatTile
-                    label="Homework"
+                    label={t.family.homeworkLabel}
                     value={String(hwLessons.length)}
-                    hint="Tap to tick done"
+                    hint={t.family.tapToTickDone}
                     tone="accent"
                   />
                 </Pressable>
                 <Pressable style={styles.flex} onPress={() => setTab('study')}>
                   <StatTile
-                    label="Pack My Bag"
-                    value={`${hub.packMyBag.length} items`}
-                    hint="For tomorrow"
+                    label={t.family.packMyBagLabel}
+                    value={interpolate(t.family.itemsCount, { count: hub.packMyBag.length })}
+                    hint={t.family.forTomorrow}
                   />
                 </Pressable>
               </View>
@@ -164,7 +187,7 @@ export default function StudentHomeScreen() {
               <View style={styles.statGrid}>
                 <View style={styles.flex}>
                   <SecondaryButton
-                    label="Calendar"
+                    label={t.family.calendarBtn}
                     icon="calendar-outline"
                     onPress={() =>
                       router.push(`/hub?studentId=${data.student.id}&initialTab=calendar`)
@@ -173,7 +196,7 @@ export default function StudentHomeScreen() {
                 </View>
                 <View style={styles.flex}>
                   <SecondaryButton
-                    label="Syllabus & Notes"
+                    label={t.family.syllabusNotesBtn}
                     icon="library-outline"
                     onPress={() =>
                       router.push(`/hub?studentId=${data.student.id}&initialTab=syllabus`)
@@ -184,13 +207,16 @@ export default function StudentHomeScreen() {
 
               {nextClass ? (
                 <SurfaceCard tone="soft">
-                  <TagChip label={`Next class · ${nextClass.startTime}`} tone="orange" />
+                  <TagChip
+                    label={interpolate(t.family.nextClassLabel, { time: nextClass.startTime })}
+                    tone="orange"
+                  />
                   <Text style={[styles.heading, { fontFamily: font('bold') }]}>
                     {nextClass.subject}
                   </Text>
                   <Text style={[styles.mutedBody, { fontFamily: font('regular') }]}>
                     {nextClass.substituteName
-                      ? `${nextClass.substituteName} (Substitute)`
+                      ? interpolate(t.family.teacherWithSub, { name: nextClass.substituteName })
                       : nextClass.teacherName}
                     {nextClass.room ? ` · ${nextClass.room}` : ''}
                   </Text>
@@ -201,23 +227,23 @@ export default function StudentHomeScreen() {
         </>
       ) : null}
 
-      {/* TAB 2: STUDY (Diary, Homework self-report, Catch-Up, Pack My Bag) */}
+      {/* TAB 2: STUDY */}
       {data && tab === 'study' ? (
         <>
           {hub && hub.catchUpLessons.length > 0 ? (
             <SurfaceCard tone="soft">
               <SectionHeader
-                title="Catch-Up"
-                subtitle="You were marked absent today. Here is what your class covered."
+                title={t.family.catchUpStudentTitle}
+                subtitle={t.family.catchUpStudentSub}
                 icon="sparkles-outline"
               />
             </SurfaceCard>
           ) : null}
 
           <View style={styles.group}>
-            <SectionHeader title="Today’s lessons & homework" icon="book-outline" />
+            <SectionHeader title={t.family.todayLessonsHomework} icon="book-outline" />
             {!hub || hub.lessons.length === 0 ? (
-              <EmptyState message="No lessons posted yet today." />
+              <EmptyState message={t.teacher.noLessonsYet} />
             ) : (
               hub.lessons.map((lesson) => {
                 const isDone = lesson.homeworkStatus === 'self_reported_done';
@@ -226,7 +252,11 @@ export default function StudentHomeScreen() {
                     <View style={styles.betweenRow}>
                       <TagChip label={lesson.subject} tone="orange" />
                       {isDone ? (
-                        <TagChip label="Self-reported done" icon="checkmark" tone="good" />
+                        <TagChip
+                          label={t.family.doneSelfReported}
+                          icon="checkmark"
+                          tone="good"
+                        />
                       ) : null}
                     </View>
                     <Text style={[styles.heading, { fontFamily: font('semibold') }]}>
@@ -239,11 +269,13 @@ export default function StudentHomeScreen() {
                       <>
                         <View style={styles.hwBox}>
                           <Text style={[styles.hwTitle, { fontFamily: font('semibold') }]}>
-                            Homework: {lesson.homeworkTitle}
+                            {interpolate(t.teacher.homeworkWithTitle, {
+                              title: lesson.homeworkTitle,
+                            })}
                           </Text>
                         </View>
                         <SecondaryButton
-                          label={isDone ? 'Marked done (tap to undo)' : 'Mark homework done'}
+                          label={isDone ? t.family.markedDoneUndo : t.family.markHomeworkDone}
                           icon={isDone ? 'checkmark-circle' : 'ellipse-outline'}
                           selected={isDone}
                           onPress={() => void handleToggleHomework(lesson.id, !isDone)}
@@ -257,9 +289,9 @@ export default function StudentHomeScreen() {
           </View>
 
           <View style={styles.group}>
-            <SectionHeader title="Pack My Bag (Tomorrow)" icon="bag-handle-outline" />
+            <SectionHeader title={t.family.packMyBagTitle} icon="bag-handle-outline" />
             {!hub || hub.packMyBag.length === 0 ? (
-              <EmptyState message="Nothing extra to pack yet." />
+              <EmptyState message={t.family.nothingExtraToPack} />
             ) : (
               <SurfaceCard>
                 {hub.packMyBag.map((item, idx) => {
@@ -301,20 +333,22 @@ export default function StudentHomeScreen() {
         </>
       ) : null}
 
-      {/* TAB 3: TIMETABLE / SCHEDULE */}
+      {/* TAB 3: SCHEDULE */}
       {data && tab === 'schedule' ? (
         <View style={styles.group}>
-          <SectionHeader title="Today’s timetable" icon="time-outline" />
+          <SectionHeader title={t.teacher.todayTimetable} icon="time-outline" />
           {!hub || hub.timetable.length === 0 ? (
-            <EmptyState message="No periods scheduled today." />
+            <EmptyState message={t.family.noPeriodsToday} />
           ) : (
             hub.timetable.map((p) => (
               <SurfaceCard key={p.id} tone={p.isBreak ? 'soft' : 'white'}>
                 <View style={styles.betweenRow}>
                   <Text style={[styles.timeText, { fontFamily: font('semibold') }]}>
-                    {p.startTime} – {p.endTime}
+                    {`${p.startTime} – ${p.endTime}`}
                   </Text>
-                  {p.substituteName ? <TagChip label="Substitute" tone="warn" /> : null}
+                  {p.substituteName ? (
+                    <TagChip label={t.family.substituteTag} tone="warn" />
+                  ) : null}
                 </View>
                 <Text style={[styles.heading, { fontFamily: font('semibold') }]}>{p.subject}</Text>
                 {!p.isBreak ? (
@@ -332,9 +366,9 @@ export default function StudentHomeScreen() {
       {/* TAB 4: PUBLISHED RESULTS */}
       {data && tab === 'results' ? (
         <View style={styles.group}>
-          <SectionHeader title="My results" icon="ribbon-outline" />
+          <SectionHeader title={t.family.myResultsHeading} icon="ribbon-outline" />
           {!hub || hub.publishedResults.length === 0 ? (
-            <EmptyState message="No published results yet." />
+            <EmptyState message={t.family.noResultsYet} />
           ) : (
             hub.publishedResults.map((mark) => (
               <SurfaceCard key={mark.id}>
@@ -350,7 +384,7 @@ export default function StudentHomeScreen() {
                   <Text style={[styles.score, { fontFamily: font('bold') }]}>
                     {mark.outcome === 'scored'
                       ? `${mark.marksObtained}/${mark.maxMarks}`
-                      : mark.outcome}
+                      : formatMarkOutcomeLabel(mark.outcome, t)}
                   </Text>
                 </View>
                 {mark.remark ? (

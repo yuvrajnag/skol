@@ -8,14 +8,20 @@ import {
   OfficeFollowUpItem,
   PrimaryButton,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
+  formatFollowUpStatusLabel,
   useApp,
   useI18n,
 } from '@schoolchapter/ui';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
+
+function makeKey(prefix: string): string {
+  return `${prefix}_${Date.now()}`;
+}
 
 export default function OfficeFollowUpDetailScreen() {
   const router = useRouter();
@@ -28,6 +34,7 @@ export default function OfficeFollowUpDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -64,13 +71,13 @@ export default function OfficeFollowUpDetailScreen() {
   const handleSave = async (opts: { take?: boolean; close?: boolean }) => {
     if (!item || saving) return;
     setSaving(true);
-    setError(null);
+    setSaveError(null);
     try {
       await api.updateFollowUp(actor, item.id, {
         assignedToPersonId: opts.take ? actor.personId : item.assignedToPersonId,
         callOutcome: note.trim() || undefined,
         close: opts.close,
-        idempotencyKey: `fu_${item.id}_${opts.close ? 'close' : 'take'}_${Date.now()}`,
+        idempotencyKey: makeKey(`fu_${item.id}_${opts.close ? 'close' : 'take'}`),
       });
       triggerRefresh();
       if (opts.close) {
@@ -80,7 +87,10 @@ export default function OfficeFollowUpDetailScreen() {
         setItem(refreshed.followUps.find((f) => f.id === item.id) ?? item);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleSave(opts),
+      });
     } finally {
       setSaving(false);
     }
@@ -123,11 +133,20 @@ export default function OfficeFollowUpDetailScreen() {
           value={item.studentName ?? t.office.incompleteRegisterLabel}
           font={font}
         />
-        <DetailRow label={t.office.classLabel} value={`Class ${item.sectionName}`} font={font} />
+        <DetailRow
+          label={t.office.classLabel}
+          value={interpolate(t.common.classWithSection, { section: item.sectionName })}
+          font={font}
+        />
         {item.guardianName ? (
           <DetailRow label={t.office.parentLabel} value={item.guardianName} font={font} />
         ) : null}
-        <DetailRow label={t.office.askedLabel} value={item.status} font={font} isLast />
+        <DetailRow
+          label={t.office.askedLabel}
+          value={formatFollowUpStatusLabel(item.status, t)}
+          font={font}
+          isLast
+        />
       </View>
 
       {item.assignedToName ? (
@@ -157,6 +176,13 @@ export default function OfficeFollowUpDetailScreen() {
         />
       </View>
 
+      {saveError ? (
+        <SaveErrorBanner
+          message={saveError.message}
+          onRetry={saveError.retry}
+          onDismiss={() => setSaveError(null)}
+        />
+      ) : null}
       {error ? <ErrorState message={error} /> : null}
     </Screen>
   );

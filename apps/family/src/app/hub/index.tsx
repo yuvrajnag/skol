@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { formatSchoolDate, formatShortSchoolDate } from '@schoolchapter/domain';
 import {
   AccessDeniedState,
   BottomTabBar,
@@ -10,13 +11,18 @@ import {
   LAYOUT,
   LoadingState,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
   SectionHeader,
+  SegmentedTabs,
   SurfaceCard,
   TabItem,
   TagChip,
   createExtendedApi,
+  formatCalendarCategoryLabel,
+  formatRemarkCategoryLabel,
+  formatSyllabusStatusLabel,
   useApp,
   useAutoRefresh,
   useI18n,
@@ -34,7 +40,7 @@ export default function FamilyExtendedHubScreen() {
     initialTab?: string;
   }>();
   const { api, actor, demoDate } = useApp();
-  const { font } = useI18n();
+  const { language, t, font, interpolate } = useI18n();
   const extApi = useMemo(() => createExtendedApi(api), [api]);
 
   const [tab, setTab] = useState<HubTab>(
@@ -45,6 +51,7 @@ export default function FamilyExtendedHubScreen() {
   const [data, setData] = useState<FamilyExtendedResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -54,11 +61,11 @@ export default function FamilyExtendedHubScreen() {
       setData(res);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load school hub');
+      setError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
     } finally {
       setLoading(false);
     }
-  }, [actor, demoDate, extApi, studentId]);
+  }, [actor, demoDate, extApi, studentId, t.common.serverUnreachableBody]);
 
   useAutoRefresh(load, Boolean(actor && studentId), 8000);
 
@@ -76,42 +83,88 @@ export default function FamilyExtendedHubScreen() {
     eventId: string,
     action: 'acknowledge' | 'rsvp' | 'consent',
   ) => {
-    await extApi.respondToCalendarEvent(actor, eventId, action);
-    setFeedback(`Updated ${action} for this event.`);
-    await load();
+    setSaveError(null);
+    try {
+      await extApi.respondToCalendarEvent(actor, eventId, action);
+      setFeedback(t.hub.eventUpdatedFeedback);
+      await load();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleEventAction(eventId, action),
+      });
+    }
   };
 
   const handleRequestRemoval = async (albumId: string) => {
-    await extApi.requestPhotoRemoval(actor, albumId);
-    setFeedback('Photo removal request sent to the school office.');
-    await load();
+    setSaveError(null);
+    try {
+      await extApi.requestPhotoRemoval(actor, albumId);
+      setFeedback(t.hub.photoRemovalFeedback);
+      await load();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleRequestRemoval(albumId),
+      });
+    }
   };
 
-  const tabs: TabItem[] = [
-    { key: 'calendar', label: 'Calendar', icon: 'calendar-outline', activeIcon: 'calendar' },
-    { key: 'syllabus', label: 'Syllabus', icon: 'list-outline', activeIcon: 'list' },
-    { key: 'library', label: 'Notes', icon: 'folder-outline', activeIcon: 'folder' },
-    { key: 'albums', label: 'More', icon: 'images-outline', activeIcon: 'images' },
+  // Preserve the role's EXACT bottom navigation bar (never swap tabs!)
+  const roleTabs: TabItem[] = isGuardian
+    ? [
+        { key: 'today', label: t.tabs.today, icon: 'today-outline', activeIcon: 'today' },
+        { key: 'diary', label: t.tabs.diary, icon: 'book-outline', activeIcon: 'book' },
+        { key: 'fees', label: t.tabs.fees, icon: 'wallet-outline', activeIcon: 'wallet' },
+        { key: 'results', label: t.tabs.results, icon: 'ribbon-outline', activeIcon: 'ribbon' },
+        { key: 'inbox', label: t.tabs.inbox, icon: 'mail-outline', activeIcon: 'mail' },
+      ]
+    : [
+        { key: 'today', label: t.tabs.today, icon: 'today-outline', activeIcon: 'today' },
+        { key: 'study', label: t.tabs.study, icon: 'book-outline', activeIcon: 'book' },
+        { key: 'schedule', label: t.tabs.schedule, icon: 'time-outline', activeIcon: 'time' },
+        { key: 'results', label: t.tabs.results, icon: 'ribbon-outline', activeIcon: 'ribbon' },
+      ];
+
+  const sectionItems: { key: HubTab; label: string }[] = [
+    { key: 'calendar', label: t.hub.tabCalendar },
+    { key: 'syllabus', label: t.hub.tabSyllabus },
+    { key: 'library', label: t.hub.tabNotes },
+    { key: 'albums', label: t.hub.tabAlbums },
   ];
 
   return (
     <Screen
       title={
         tab === 'calendar'
-          ? 'School Calendar'
+          ? t.hub.calendarTitle
           : tab === 'syllabus'
-            ? 'Syllabus & Portions'
+            ? t.hub.syllabusTitle
             : tab === 'library'
-              ? 'Study Library'
-              : 'Remarks & Photos'
+              ? t.hub.libraryTitle
+              : t.hub.albumsTitle
       }
       onBack={() => router.back()}
       refreshing={loading}
       onRefresh={() => void load()}
       bottomTabs={
-        <BottomTabBar tabs={tabs} activeKey={tab} onSelect={(k) => setTab(k as HubTab)} />
+        <BottomTabBar
+          tabs={roleTabs}
+          activeKey="today"
+          onSelect={(k) => router.replace(isGuardian ? `/parent?tab=${k}` : `/student?tab=${k}`)}
+        />
       }
     >
+      <SegmentedTabs items={sectionItems} activeKey={tab} onSelect={setTab} />
+
+      {saveError ? (
+        <SaveErrorBanner
+          message={saveError.message}
+          onRetry={saveError.retry}
+          onDismiss={() => setSaveError(null)}
+        />
+      ) : null}
+
       {feedback ? (
         <SurfaceCard tone="soft">
           <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
@@ -123,25 +176,25 @@ export default function FamilyExtendedHubScreen() {
       {loading && !data ? <LoadingState /> : null}
       {error && !data ? <ErrorState message={error} onRetry={() => void load()} /> : null}
 
-      {/* TAB 1: SCHOOL CALENDAR & EVENTS (Acknowledge / RSVP / Consent) */}
+      {/* SECTION 1: SCHOOL CALENDAR */}
       {data && tab === 'calendar' ? (
         <>
           <SurfaceCard tone="soft">
             <Text style={[styles.mutedSmall, { fontFamily: font('semibold') }]}>
-              Next working school day
+              {t.hub.nextWorkingDay}
             </Text>
             <Text style={[styles.heading, { fontFamily: font('bold') }]}>
-              {data.nextWorkingDate}
+              {formatSchoolDate(data.nextWorkingDate, language)}
             </Text>
           </SurfaceCard>
 
           <View style={styles.group}>
-            <SectionHeader title="Upcoming calendar & events" icon="calendar-outline" />
+            <SectionHeader title={t.hub.upcomingCalendar} icon="calendar-outline" />
             {data.calendarEvents.map((ev) => (
               <SurfaceCard key={ev.id}>
                 <View style={styles.betweenRow}>
                   <TagChip
-                    label={ev.category.replace('_', ' ')}
+                    label={formatCalendarCategoryLabel(ev.category, t)}
                     tone={
                       ev.category === 'holiday'
                         ? 'good'
@@ -150,24 +203,26 @@ export default function FamilyExtendedHubScreen() {
                           : 'orange'
                     }
                   />
-                  <Text style={[styles.dateText, { fontFamily: font('semibold') }]}>{ev.date}</Text>
+                  <Text style={[styles.dateText, { fontFamily: font('semibold') }]}>
+                    {formatShortSchoolDate(ev.date, language)}
+                  </Text>
                 </View>
                 <Text style={[styles.heading, { fontFamily: font('semibold') }]}>{ev.title}</Text>
                 {ev.location ? (
                   <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                    Location: {ev.location}
+                    {interpolate(t.hub.locationWithVal, { location: ev.location })}
                   </Text>
                 ) : null}
                 {ev.requiredItems.length > 0 ? (
                   <Text style={[styles.mutedSmall, { fontFamily: font('medium') }]}>
-                    Bring: {ev.requiredItems.join(', ')}
+                    {interpolate(t.hub.bringWithVal, { items: ev.requiredItems.join(', ') })}
                   </Text>
                 ) : null}
                 {isGuardian && ev.category !== 'holiday' ? (
                   <View style={styles.actionRow}>
                     <View style={styles.flex}>
                       <SecondaryButton
-                        label={ev.acknowledged ? 'Noted ✓' : 'Acknowledge'}
+                        label={ev.acknowledged ? t.hub.notedCheck : t.hub.acknowledge}
                         selected={ev.acknowledged}
                         onPress={() => void handleEventAction(ev.id, 'acknowledge')}
                       />
@@ -175,7 +230,7 @@ export default function FamilyExtendedHubScreen() {
                     {ev.requiresRsvp ? (
                       <View style={styles.flex}>
                         <SecondaryButton
-                          label={ev.rsvped ? 'Going ✓' : 'RSVP'}
+                          label={ev.rsvped ? t.hub.goingCheck : t.hub.rsvp}
                           selected={ev.rsvped}
                           onPress={() => void handleEventAction(ev.id, 'rsvp')}
                         />
@@ -184,7 +239,7 @@ export default function FamilyExtendedHubScreen() {
                     {ev.requiresConsent ? (
                       <View style={styles.flex}>
                         <SecondaryButton
-                          label={ev.consented ? 'Consent ✓' : 'Give consent'}
+                          label={ev.consented ? t.hub.consentCheck : t.hub.giveConsent}
                           selected={ev.consented}
                           onPress={() => void handleEventAction(ev.id, 'consent')}
                         />
@@ -198,12 +253,12 @@ export default function FamilyExtendedHubScreen() {
         </>
       ) : null}
 
-      {/* TAB 2: SYLLABUS & EXAM PORTIONS */}
+      {/* SECTION 2: SYLLABUS */}
       {data && tab === 'syllabus' ? (
         <View style={styles.group}>
           <SectionHeader
-            title="Chapters & exam portions"
-            subtitle="Only teacher-selected chapters are included in the next exam."
+            title={t.hub.chaptersPortionsHeading}
+            subtitle={t.hub.chaptersPortionsSub}
             icon="list-outline"
           />
           {data.syllabusChapters.map((ch) => (
@@ -211,7 +266,7 @@ export default function FamilyExtendedHubScreen() {
               <View style={styles.betweenRow}>
                 <TagChip label={ch.subject} tone="orange" />
                 <TagChip
-                  label={ch.status.replace('_', ' ')}
+                  label={formatSyllabusStatusLabel(ch.status, t)}
                   tone={
                     ch.status === 'covered'
                       ? 'good'
@@ -222,22 +277,25 @@ export default function FamilyExtendedHubScreen() {
                 />
               </View>
               <Text style={[styles.heading, { fontFamily: font('semibold') }]}>
-                Ch {ch.chapterNumber} · {ch.title}
+                {interpolate(t.hub.chapterItemTitle, {
+                  num: ch.chapterNumber,
+                  title: ch.title,
+                })}
               </Text>
               {ch.includedInNextExam ? (
-                <TagChip label="Included in Unit Test 2 portion" icon="ribbon" tone="info" />
+                <TagChip label={t.hub.includedInUt2} icon="ribbon" tone="info" />
               ) : null}
             </SurfaceCard>
           ))}
         </View>
       ) : null}
 
-      {/* TAB 3: STUDY LIBRARY (Notes & PDFs with file size preview) */}
+      {/* SECTION 3: STUDY LIBRARY */}
       {data && tab === 'library' ? (
         <View style={styles.group}>
-          <SectionHeader title="Study notes & worksheets" icon="folder-outline" />
+          <SectionHeader title={t.hub.studyNotesHeading} icon="folder-outline" />
           {data.studyResources.length === 0 ? (
-            <EmptyState message="No study notes shared for this class yet." />
+            <EmptyState message={t.hub.noStudyNotes} />
           ) : (
             data.studyResources.map((res) => (
               <SurfaceCard key={res.id}>
@@ -256,18 +314,18 @@ export default function FamilyExtendedHubScreen() {
         </View>
       ) : null}
 
-      {/* TAB 4: REMARKS & CONTROLLED PHOTO ALBUMS */}
+      {/* SECTION 4: REMARKS & PHOTO ALBUMS */}
       {data && tab === 'albums' ? (
         <>
           <View style={styles.group}>
-            <SectionHeader title="Remarks & achievements" icon="star-outline" />
+            <SectionHeader title={t.hub.remarksAchievements} icon="star-outline" />
             {data.remarks.length === 0 ? (
-              <EmptyState message="No remarks shared yet." />
+              <EmptyState message={t.hub.noRemarksYet} />
             ) : (
               data.remarks.map((rem) => (
                 <SurfaceCard key={rem.id}>
                   <TagChip
-                    label={rem.category}
+                    label={formatRemarkCategoryLabel(rem.category, t)}
                     icon="star"
                     tone={rem.category === 'concern' ? 'warn' : 'good'}
                   />
@@ -279,8 +337,8 @@ export default function FamilyExtendedHubScreen() {
 
           <View style={styles.group}>
             <SectionHeader
-              title="Class photo albums"
-              subtitle="Media consent verified · no public download links."
+              title={t.hub.classPhotoAlbums}
+              subtitle={t.hub.photoAlbumsSub}
               icon="images-outline"
             />
             {data.photoAlbums.map((alb) => (
@@ -288,7 +346,10 @@ export default function FamilyExtendedHubScreen() {
                 <View style={styles.betweenRow}>
                   <Ionicons name="images" size={24} color={COLORS.orange} />
                   <TagChip
-                    label={`${alb.photoCount} photos · ${alb.eventDate}`}
+                    label={interpolate(t.hub.photosWithDate, {
+                      count: alb.photoCount,
+                      date: formatShortSchoolDate(alb.eventDate, language),
+                    })}
                     tone="neutral"
                   />
                 </View>
@@ -296,9 +357,7 @@ export default function FamilyExtendedHubScreen() {
                 {isGuardian ? (
                   <SecondaryButton
                     label={
-                      alb.removalRequested
-                        ? 'Removal request sent to office'
-                        : 'Request photo removal'
+                      alb.removalRequested ? t.hub.removalRequestSent : t.hub.requestPhotoRemoval
                     }
                     disabled={alb.removalRequested}
                     onPress={() => void handleRequestRemoval(alb.id)}

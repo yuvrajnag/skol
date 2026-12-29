@@ -1,10 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
-import { AcknowledgementAction, formatINR, formatSchoolDate } from '@schoolchapter/domain';
+import {
+  AcknowledgementAction,
+  SchoolDate,
+  addDaysToSchoolDate,
+  formatINR,
+  formatSchoolDate,
+  formatShortSchoolDate,
+} from '@schoolchapter/domain';
 import {
   AccessDeniedState,
   BottomSheet,
   BottomTabBar,
   COLORS,
+  DatePickerField,
   EmptyState,
   ErrorState,
   FONT_SIZES,
@@ -17,6 +25,7 @@ import {
   ProfileSheet,
   QuietButton,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
   SectionHeader,
@@ -27,12 +36,16 @@ import {
   TabItem,
   TagChip,
   createModulesApi,
+  formatLeaveStatusLabel,
+  formatMarkOutcomeLabel,
+  formatNoticeTypeLabel,
+  formatPaymentModeLabel,
   getStatusColors,
   useApp,
   useAutoRefresh,
   useI18n,
 } from '@schoolchapter/ui';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -40,15 +53,24 @@ function firstNameOf(fullName: string): string {
   return fullName.split(' ')[0] ?? fullName;
 }
 
+function makeKey(prefix: string): string {
+  return `${prefix}_${Date.now()}`;
+}
+
 type ParentTab = 'today' | 'diary' | 'fees' | 'results' | 'inbox';
 
 export default function ParentHomeScreen() {
   const router = useRouter();
+  const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
   const { api, actor, demoDate, triggerRefresh } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
 
-  const [tab, setTab] = useState<ParentTab>('today');
+  const [tab, setTab] = useState<ParentTab>(
+    tabParam === 'diary' || tabParam === 'fees' || tabParam === 'results' || tabParam === 'inbox'
+      ? tabParam
+      : 'today',
+  );
   const [children, setChildren] = useState<GuardianChildDayItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [hub, setHub] = useState<FamilyStudentHubResponse | null>(null);
@@ -56,6 +78,7 @@ export default function ParentHomeScreen() {
   const [sendingAction, setSendingAction] = useState<AcknowledgementAction | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
 
   // Already-paid sheet
@@ -63,9 +86,15 @@ export default function ParentHomeScreen() {
   const [paidRef, setPaidRef] = useState('');
   const [submittingSheet, setSubmittingSheet] = useState(false);
 
-  // Leave request sheet
+  // Leave request sheet with real date pickers
   const [leaveSheetOpen, setLeaveSheetOpen] = useState(false);
+  const [leaveFromDateOverride, setLeaveFromDate] = useState<SchoolDate | null>(null);
+  const [leaveToDateOverride, setLeaveToDate] = useState<SchoolDate | null>(null);
   const [leaveReason, setLeaveReason] = useState('');
+
+  const defaultTomorrow = addDaysToSchoolDate(demoDate, 1);
+  const leaveFromDate = leaveFromDateOverride ?? defaultTomorrow;
+  const leaveToDate = leaveToDateOverride ?? leaveFromDate;
 
   const loadDay = useCallback(async () => {
     if (!actor) return;
@@ -117,11 +146,11 @@ export default function ParentHomeScreen() {
   const handleRespond = async (action: AcknowledgementAction) => {
     if (!actionableAbsenceNotice || sendingAction) return;
     setSendingAction(action);
-    setError(null);
+    setSaveError(null);
     try {
       await api.respondToNotice(actor, actionableAbsenceNotice.id, {
         action,
-        idempotencyKey: `resp_${actionableAbsenceNotice.id}_${action}_${Date.now()}`,
+        idempotencyKey: makeKey(`resp_${actionableAbsenceNotice.id}_${action}`),
       });
       if (action === 'acknowledged') setFeedback(t.family.responseSavedAck);
       else if (action === 'callback_requested') setFeedback(t.family.responseSavedCall);
@@ -129,7 +158,10 @@ export default function ParentHomeScreen() {
       triggerRefresh();
       await loadDay();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.common.serverUnreachableBody);
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleRespond(action),
+      });
     } finally {
       setSendingAction(null);
     }
@@ -138,6 +170,7 @@ export default function ParentHomeScreen() {
   const handleAlreadyPaid = async () => {
     if (!paidSheetFeeId || paidRef.trim().length < 2 || submittingSheet) return;
     setSubmittingSheet(true);
+    setSaveError(null);
     try {
       await modApi.reportAlreadyPaid(actor, {
         feeLedgerItemId: paidSheetFeeId,
@@ -145,8 +178,13 @@ export default function ParentHomeScreen() {
       });
       setPaidSheetFeeId(null);
       setPaidRef('');
-      setFeedback('Reference sent to the school office for verification.');
+      setFeedback(t.family.paymentRefSentFeedback);
       await loadDay();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleAlreadyPaid(),
+      });
     } finally {
       setSubmittingSheet(false);
     }
@@ -154,26 +192,41 @@ export default function ParentHomeScreen() {
 
   const handleSubmitLeave = async () => {
     if (!activeChild || leaveReason.trim().length < 3 || submittingSheet) return;
+    const toDate = leaveToDate < leaveFromDate ? leaveFromDate : leaveToDate;
     setSubmittingSheet(true);
+    setSaveError(null);
     try {
       await modApi.submitStudentLeave(actor, {
         studentId: activeChild.student.id,
-        fromDate: '2027-07-13',
-        toDate: '2027-07-13',
+        fromDate: leaveFromDate,
+        toDate,
         reason: leaveReason.trim(),
       });
       setLeaveSheetOpen(false);
       setLeaveReason('');
-      setFeedback('Leave request sent to the school office.');
+      setFeedback(t.family.leaveRequestSentFeedback);
       await loadDay();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleSubmitLeave(),
+      });
     } finally {
       setSubmittingSheet(false);
     }
   };
 
   const handleRsvp = async (announcementId: string) => {
-    await modApi.toggleAnnouncementRsvp(actor, announcementId);
-    await loadDay();
+    setSaveError(null);
+    try {
+      await modApi.toggleAnnouncementRsvp(actor, announcementId);
+      await loadDay();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleRsvp(announcementId),
+      });
+    }
   };
 
   const renderStatusHeadline = (child: GuardianChildDayItem) => {
@@ -193,6 +246,9 @@ export default function ParentHomeScreen() {
   };
 
   const totalDue = hub?.feeItems.reduce((sum, f) => sum + f.balance, 0) ?? 0;
+  const nextDueItem = hub?.feeItems
+    .filter((f) => f.balance > 0)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
   const homeworkCount = hub?.lessons.filter((l) => Boolean(l.homeworkTitle)).length ?? 0;
 
   const tabs: TabItem[] = [
@@ -210,7 +266,10 @@ export default function ParentHomeScreen() {
   ];
 
   const headerSubtitle = activeChild
-    ? `${activeChild.isSingleBranch ? '' : `${activeChild.branchName} · `}Class ${activeChild.sectionName} · ${formatSchoolDate(demoDate, language)}`
+    ? `${activeChild.isSingleBranch ? '' : `${activeChild.branchName} · `}${interpolate(
+        t.common.classWithSection,
+        { section: activeChild.sectionName },
+      )} · ${formatSchoolDate(demoDate, language)}`
     : formatSchoolDate(demoDate, language);
 
   return (
@@ -221,13 +280,17 @@ export default function ParentHomeScreen() {
       refreshing={loading}
       onRefresh={() => void loadDay()}
       bottomTabs={
-        <BottomTabBar
-          tabs={tabs}
-          activeKey={tab}
-          onSelect={(k) => setTab(k as ParentTab)}
-        />
+        <BottomTabBar tabs={tabs} activeKey={tab} onSelect={(k) => setTab(k as ParentTab)} />
       }
     >
+      {saveError ? (
+        <SaveErrorBanner
+          message={saveError.message}
+          onRetry={saveError.retry}
+          onDismiss={() => setSaveError(null)}
+        />
+      ) : null}
+
       {loading && children.length === 0 ? <LoadingState /> : null}
       {error && children.length === 0 ? (
         <ErrorState message={error} onRetry={() => void loadDay()} />
@@ -304,23 +367,28 @@ export default function ParentHomeScreen() {
             </View>
           ) : null}
 
-          {/* Quick Day Overview Cards */}
           {hub ? (
             <>
               <View style={styles.statGrid}>
                 <Pressable style={styles.flex} onPress={() => setTab('diary')}>
                   <StatTile
-                    label="Homework due"
+                    label={t.family.homeworkDueLabel}
                     value={String(homeworkCount)}
-                    hint={`${hub.packMyBag.length} items for bag`}
+                    hint={interpolate(t.family.itemsForBag, { count: hub.packMyBag.length })}
                     tone="accent"
                   />
                 </Pressable>
                 <Pressable style={styles.flex} onPress={() => setTab('fees')}>
                   <StatTile
-                    label="Fee balance"
+                    label={t.family.feeBalanceLabel}
                     value={formatINR(totalDue)}
-                    hint={totalDue > 0 ? 'Due 15 Jul' : 'All settled'}
+                    hint={
+                      nextDueItem
+                        ? interpolate(t.common.dueWithDate, {
+                            date: formatShortSchoolDate(nextDueItem.dueDate, language),
+                          })
+                        : t.common.allSettled
+                    }
                     tone={totalDue > 0 ? 'warn' : 'good'}
                   />
                 </Pressable>
@@ -329,7 +397,7 @@ export default function ParentHomeScreen() {
               <View style={styles.rowGap}>
                 <View style={styles.flex}>
                   <SecondaryButton
-                    label="Calendar & Events"
+                    label={t.family.calendarEventsBtn}
                     icon="calendar-outline"
                     onPress={() =>
                       router.push(
@@ -340,7 +408,7 @@ export default function ParentHomeScreen() {
                 </View>
                 <View style={styles.flex}>
                   <SecondaryButton
-                    label="Syllabus & Notes"
+                    label={t.family.syllabusNotesBtn}
                     icon="library-outline"
                     onPress={() =>
                       router.push(
@@ -352,7 +420,7 @@ export default function ParentHomeScreen() {
               </View>
 
               <SecondaryButton
-                label="Remarks & Photo Albums"
+                label={t.family.remarksAlbumsBtn}
                 icon="images-outline"
                 onPress={() =>
                   router.push(`/hub?studentId=${activeChild.student.id}&initialTab=albums`)
@@ -361,10 +429,9 @@ export default function ParentHomeScreen() {
             </>
           ) : null}
 
-          {/* Today's Timetable snapshot */}
           {hub && hub.timetable.length > 0 ? (
             <View style={styles.group}>
-              <SectionHeader title="Today’s classes" icon="time-outline" />
+              <SectionHeader title={t.family.todayClassesHeading} icon="time-outline" />
               <SurfaceCard>
                 {hub.timetable
                   .filter((p) => !p.isBreak)
@@ -383,7 +450,9 @@ export default function ParentHomeScreen() {
                         </Text>
                         <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
                           {period.substituteName
-                            ? `${period.substituteName} (Substitute)`
+                            ? interpolate(t.family.teacherWithSub, {
+                                name: period.substituteName,
+                              })
                             : period.teacherName}
                           {period.room ? ` · ${period.room}` : ''}
                         </Text>
@@ -394,7 +463,6 @@ export default function ParentHomeScreen() {
             </View>
           ) : null}
 
-          {/* Real school messages */}
           <View style={styles.group}>
             <SectionHeader title={t.family.messagesHeading} icon="chatbubble-ellipses-outline" />
             {activeChild.notices.length === 0 ? (
@@ -419,7 +487,7 @@ export default function ParentHomeScreen() {
                 return (
                   <SurfaceCard key={notice.id}>
                     <TagChip
-                      label={isCorrection ? 'Correction' : 'Absence alert'}
+                      label={formatNoticeTypeLabel(notice.type, t)}
                       icon={isCorrection ? 'checkmark-circle' : 'alert-circle'}
                       tone={isCorrection ? 'good' : 'danger'}
                     />
@@ -438,31 +506,38 @@ export default function ParentHomeScreen() {
           {hub && hub.catchUpLessons.length > 0 ? (
             <SurfaceCard tone="soft">
               <SectionHeader
-                title="Catch-Up list"
-                subtitle={`${childFirstName} missed ${hub.catchUpLessons.length} lesson(s) today — all notes and homework are grouped below.`}
+                title={t.family.catchUpTitle}
+                subtitle={interpolate(t.family.catchUpParentSub, {
+                  name: childFirstName,
+                  count: hub.catchUpLessons.length,
+                })}
                 icon="sparkles-outline"
               />
             </SurfaceCard>
           ) : null}
 
           <View style={styles.group}>
-            <SectionHeader title="Class diary & homework" icon="book-outline" />
+            <SectionHeader title={t.family.classDiaryHeading} icon="book-outline" />
             {!hub || hub.lessons.length === 0 ? (
-              <EmptyState message="Waiting for today’s lesson updates from teachers." />
+              <EmptyState message={t.family.waitingForLessons} />
             ) : (
               hub.lessons.map((lesson) => (
                 <SurfaceCard key={lesson.id}>
                   <View style={styles.betweenRow}>
                     <TagChip label={lesson.subject} tone="orange" />
                     {lesson.homeworkStatus === 'self_reported_done' ? (
-                      <TagChip label="Done (Self-reported)" icon="checkmark" tone="good" />
+                      <TagChip
+                        label={t.family.doneSelfReported}
+                        icon="checkmark"
+                        tone="good"
+                      />
                     ) : null}
                   </View>
                   <Text style={[styles.heading, { fontFamily: font('semibold') }]}>
                     {lesson.topic}
                   </Text>
                   <Text style={[styles.mutedSmall, { fontFamily: font('medium') }]}>
-                    {lesson.chapter} · {lesson.authorName}
+                    {`${lesson.chapter} · ${lesson.authorName}`}
                   </Text>
                   <Text style={[styles.body, { fontFamily: font('regular') }]}>
                     {lesson.classwork}
@@ -470,7 +545,11 @@ export default function ParentHomeScreen() {
                   {lesson.homeworkTitle ? (
                     <View style={styles.hwBox}>
                       <Text style={[styles.hwLabel, { fontFamily: font('semibold') }]}>
-                        Homework{lesson.homeworkDueDate ? ` · Due ${lesson.homeworkDueDate}` : ''}
+                        {lesson.homeworkDueDate
+                          ? interpolate(t.family.homeworkDueWithDate, {
+                              date: formatShortSchoolDate(lesson.homeworkDueDate, language),
+                            })
+                          : t.family.homeworkLabel}
                       </Text>
                       <Text style={[styles.body, { fontFamily: font('medium') }]}>
                         {lesson.homeworkTitle}
@@ -484,12 +563,12 @@ export default function ParentHomeScreen() {
 
           <View style={styles.group}>
             <SectionHeader
-              title="Pack My Bag (Tomorrow)"
-              subtitle="Combined automatically from tomorrow’s classes and homework."
+              title={t.family.packMyBagTitle}
+              subtitle={t.family.packMyBagSub}
               icon="bag-handle-outline"
             />
             {!hub || hub.packMyBag.length === 0 ? (
-              <EmptyState message="No special items requested yet." />
+              <EmptyState message={t.family.noBagItems} />
             ) : (
               <SurfaceCard>
                 {hub.packMyBag.map((item, idx) => (
@@ -515,13 +594,19 @@ export default function ParentHomeScreen() {
         <>
           <SurfaceCard tone={totalDue > 0 ? 'soft' : 'white'}>
             <Text style={[styles.mutedSmall, { fontFamily: font('semibold') }]}>
-              Outstanding balance
+              {t.family.outstandingBalance}
             </Text>
             <Text style={[styles.heroNumber, { fontFamily: font('bold') }]}>
               {formatINR(totalDue)}
             </Text>
             <TagChip
-              label={totalDue > 0 ? 'Due 15 July 2027' : 'All fees settled'}
+              label={
+                nextDueItem
+                  ? interpolate(t.common.dueWithDate, {
+                      date: formatShortSchoolDate(nextDueItem.dueDate, language),
+                    })
+                  : t.family.allFeesSettled
+              }
               icon={totalDue > 0 ? 'calendar-outline' : 'checkmark-circle'}
               tone={totalDue > 0 ? 'warn' : 'good'}
             />
@@ -531,28 +616,35 @@ export default function ParentHomeScreen() {
             <SurfaceCard key={item.id}>
               <Text style={[styles.heading, { fontFamily: font('semibold') }]}>{item.feeHead}</Text>
               <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                {item.termLabel} · Due {item.dueDate}
+                {`${item.termLabel} · ${interpolate(t.common.dueWithDate, {
+                  date: formatShortSchoolDate(item.dueDate, language),
+                })}`}
               </Text>
-              <FeeLine label="Billed" value={formatINR(item.billedAmount)} font={font} />
+              <FeeLine label={t.family.billedLabel} value={formatINR(item.billedAmount)} font={font} />
               {item.concessionAmount > 0 ? (
                 <FeeLine
-                  label="Concession"
+                  label={t.family.concessionLabel}
                   value={`−${formatINR(item.concessionAmount)}`}
                   font={font}
                 />
               ) : null}
-              <FeeLine label="Paid" value={formatINR(item.paidAmount)} font={font} />
-              <FeeLine label="Balance" value={formatINR(item.balance)} bold font={font} />
+              <FeeLine label={t.family.paidLabel} value={formatINR(item.paidAmount)} font={font} />
+              <FeeLine
+                label={t.family.balanceLabel}
+                value={formatINR(item.balance)}
+                bold
+                font={font}
+              />
 
               {item.disputedReference ? (
                 <TagChip
-                  label={`Under review · Ref ${item.disputedReference}`}
+                  label={interpolate(t.family.underReviewRef, { ref: item.disputedReference })}
                   icon="time-outline"
                   tone="warn"
                 />
               ) : item.balance > 0 ? (
                 <SecondaryButton
-                  label="Already paid? Send reference"
+                  label={t.family.alreadyPaidBtn}
                   icon="receipt-outline"
                   tone="soft"
                   onPress={() => setPaidSheetFeeId(item.id)}
@@ -562,9 +654,9 @@ export default function ParentHomeScreen() {
           ))}
 
           <View style={styles.group}>
-            <SectionHeader title="Receipts" icon="document-text-outline" />
+            <SectionHeader title={t.family.receiptsHeading} icon="document-text-outline" />
             {!hub || hub.feeReceipts.length === 0 ? (
-              <EmptyState message="No receipts yet." />
+              <EmptyState message={t.family.noReceiptsYet} />
             ) : (
               hub.feeReceipts.map((r) => (
                 <SurfaceCard key={r.id}>
@@ -572,12 +664,19 @@ export default function ParentHomeScreen() {
                     <Text style={[styles.body, { fontFamily: font('semibold') }]}>
                       {r.receiptNumber}
                     </Text>
-                    <Text style={[styles.heading, { fontFamily: font('bold'), color: COLORS.status.present.text }]}>
+                    <Text
+                      style={[
+                        styles.heading,
+                        { fontFamily: font('bold'), color: COLORS.status.present.text },
+                      ]}
+                    >
                       {formatINR(r.amount)}
                     </Text>
                   </View>
                   <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                    Mode: {r.mode.toUpperCase()}
+                    {interpolate(t.family.modeWithValue, {
+                      mode: formatPaymentModeLabel(r.mode, t),
+                    })}
                     {r.reference ? ` · ${r.reference}` : ''}
                   </Text>
                 </SurfaceCard>
@@ -591,12 +690,12 @@ export default function ParentHomeScreen() {
       {activeChild && tab === 'results' ? (
         <View style={styles.group}>
           <SectionHeader
-            title="Report card & published marks"
-            subtitle="Only principal-approved results appear here."
+            title={t.family.resultsHeading}
+            subtitle={t.family.resultsSub}
             icon="ribbon-outline"
           />
           {!hub || hub.publishedResults.length === 0 ? (
-            <EmptyState message="No published results yet." />
+            <EmptyState message={t.family.noResultsYet} />
           ) : (
             hub.publishedResults.map((mark) => (
               <SurfaceCard key={mark.id}>
@@ -612,7 +711,7 @@ export default function ParentHomeScreen() {
                   <Text style={[styles.titleNum, { fontFamily: font('bold') }]}>
                     {mark.outcome === 'scored'
                       ? `${mark.marksObtained}/${mark.maxMarks}`
-                      : mark.outcome}
+                      : formatMarkOutcomeLabel(mark.outcome, t)}
                   </Text>
                 </View>
                 {mark.remark ? (
@@ -628,7 +727,7 @@ export default function ParentHomeScreen() {
       {activeChild && tab === 'inbox' ? (
         <>
           <SecondaryButton
-            label="Apply for student leave"
+            label={t.family.applyLeaveBtn}
             icon="calendar-outline"
             tone="soft"
             onPress={() => setLeaveSheetOpen(true)}
@@ -636,15 +735,17 @@ export default function ParentHomeScreen() {
 
           {hub && hub.leaveRequests.length > 0 ? (
             <View style={styles.group}>
-              <SectionHeader title="Leave requests" icon="calendar-outline" />
+              <SectionHeader title={t.family.leaveRequestsHeading} icon="calendar-outline" />
               {hub.leaveRequests.map((lr) => (
                 <SurfaceCard key={lr.id}>
                   <View style={styles.betweenRow}>
                     <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                      {lr.fromDate}
+                      {lr.fromDate === lr.toDate
+                        ? formatShortSchoolDate(lr.fromDate, language)
+                        : `${formatShortSchoolDate(lr.fromDate, language)} – ${formatShortSchoolDate(lr.toDate, language)}`}
                     </Text>
                     <TagChip
-                      label={lr.status}
+                      label={formatLeaveStatusLabel(lr.status, t)}
                       tone={
                         lr.status === 'approved'
                           ? 'good'
@@ -661,14 +762,16 @@ export default function ParentHomeScreen() {
           ) : null}
 
           <View style={styles.group}>
-            <SectionHeader title="Circulars & events" icon="megaphone-outline" />
+            <SectionHeader title={t.family.circularsEventsHeading} icon="megaphone-outline" />
             {!hub || hub.announcements.length === 0 ? (
-              <EmptyState message="No school circulars yet." />
+              <EmptyState message={t.family.noCircularsYet} />
             ) : (
               hub.announcements.map((ann) => (
                 <SurfaceCard key={ann.id}>
                   <TagChip
-                    label={ann.kind === 'event' ? 'School event' : 'Circular'}
+                    label={
+                      ann.kind === 'event' ? t.family.schoolEventTag : t.family.circularTag
+                    }
                     icon={ann.kind === 'event' ? 'calendar' : 'document-text'}
                     tone={ann.kind === 'event' ? 'orange' : 'info'}
                   />
@@ -678,7 +781,7 @@ export default function ParentHomeScreen() {
                   <Text style={[styles.body, { fontFamily: font('regular') }]}>{ann.body}</Text>
                   {ann.kind === 'event' ? (
                     <SecondaryButton
-                      label={ann.hasRsvped ? 'Going (RSVP confirmed)' : 'RSVP · I will attend'}
+                      label={ann.hasRsvped ? t.family.rsvpGoing : t.family.rsvpAttend}
                       icon={ann.hasRsvped ? 'checkmark-circle' : 'hand-right-outline'}
                       selected={ann.hasRsvped}
                       onPress={() => void handleRsvp(ann.id)}
@@ -694,44 +797,61 @@ export default function ParentHomeScreen() {
       {/* Already Paid BottomSheet */}
       <BottomSheet
         visible={Boolean(paidSheetFeeId)}
-        title="Report external payment"
+        title={t.family.reportPaymentTitle}
         onClose={() => setPaidSheetFeeId(null)}
       >
         <Text style={[styles.mutedBody, { fontFamily: font('regular') }]}>
-          Enter your UPI or bank reference. The school office will verify and issue a receipt.
+          {t.family.reportPaymentSub}
         </Text>
         <FormField
-          label="Payment reference"
+          label={t.family.paymentRefLabel}
           value={paidRef}
           onChangeText={setPaidRef}
-          placeholder="e.g. UPI-994812"
+          placeholder={t.family.paymentRefPlaceholder}
         />
         <PrimaryButton
-          label="Send to school office"
+          label={t.family.sendToOfficeBtn}
           loading={submittingSheet}
           disabled={paidRef.trim().length < 2}
           onPress={() => void handleAlreadyPaid()}
         />
       </BottomSheet>
 
-      {/* Apply for Student Leave BottomSheet */}
+      {/* Apply for Student Leave BottomSheet with DatePickerField */}
       <BottomSheet
         visible={leaveSheetOpen}
-        title="Apply for leave"
+        title={t.family.applyLeaveTitle}
         onClose={() => setLeaveSheetOpen(false)}
       >
         <Text style={[styles.mutedBody, { fontFamily: font('regular') }]}>
-          Requesting leave for {activeChild?.student.fullName} on 13 Jul 2027.
+          {interpolate(t.family.applyLeaveForStudent, {
+            name: activeChild?.student.fullName ?? '',
+          })}
         </Text>
+        <DatePickerField
+          label={t.family.fromDateLabel}
+          value={leaveFromDate}
+          baseDate={demoDate}
+          onChange={(d) => {
+            setLeaveFromDate(d);
+            if (leaveToDate < d) setLeaveToDate(d);
+          }}
+        />
+        <DatePickerField
+          label={t.family.toDateLabel}
+          value={leaveToDate}
+          baseDate={demoDate}
+          onChange={(d) => setLeaveToDate(d < leaveFromDate ? leaveFromDate : d)}
+        />
         <FormField
-          label="Reason"
+          label={t.teacher.reasonLabel}
           value={leaveReason}
           onChangeText={setLeaveReason}
-          placeholder="e.g. Doctor appointment"
+          placeholder={t.family.leaveReasonPlaceholder}
           multiline
         />
         <PrimaryButton
-          label="Send leave request"
+          label={t.family.sendLeaveBtn}
           loading={submittingSheet}
           disabled={leaveReason.trim().length < 3}
           onPress={() => void handleSubmitLeave()}
@@ -798,9 +918,7 @@ const styles = StyleSheet.create({
     gap: LAYOUT.insideGap,
     padding: SPACING.md,
     borderRadius: LAYOUT.cardRadius,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    backgroundColor: COLORS.white,
+    backgroundColor: COLORS.orangeSoft,
   },
   ttRow: {
     flexDirection: 'row',
@@ -818,6 +936,7 @@ const styles = StyleSheet.create({
   },
   hwLabel: { fontSize: FONT_SIZES.label, color: COLORS.orangeAction },
   bagRow: {
+    minHeight: LAYOUT.minTouchTarget,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,

@@ -14,16 +14,15 @@ Last updated: 2026-12-29
 
 ## Done & Verified
 
-### Part A — Fix what is wrong
+### Part A — Fix what is wrong *(Complete)*
 - [x] **A1: Block half-entered exam publishing + exam sheets list + server IST timestamps + short date formatter + isolate 40-student class**
   - *Verified how:* `packages/domain` unit tests (`IncompleteMarkSheetError` blocks 2/6 publish and lists all 4 missing students; allows publish once all 6 have marks or `absent`; `formatShortSchoolDate` → `"15 Jul"` / `"15 జూలై"`; `formatIstTime` → IST `HH:mm`), `apps/api` HTTP tests (400 `INCOMPLETE_MARK_SHEET` + missing names, 200 after completion, server IST timestamp on punch, `store.reset()` defaults to 22 students).
+- [x] **A2–A4: 100% EN/TE translations + hard-coded text guard test + DatePickerField + real exam selector + human-readable labels/dates + single persistent bottom bar per role + Staff Help + save error+retry everywhere**
+  - *Verified how:* `apps/api/src/__tests__/screen-i18n-guard.test.ts` scans every `.tsx` screen in `apps/family` and `apps/staff` and passes with 0 hard-coded UI strings; `apps/staff/__tests__/i18n-and-part-a.test.ts` verifies 100% EN/TE key parity, Telugu translations, Staff Help free of child/family copy, and human-readable label/date formatting; `apps/family/__tests__/family-flow.test.tsx` verifies Parent Absence Alert flow + save-error Retry recovery; `apps/api/src/__tests__/api.test.ts` verifies full E2E Anita absent → 5-min dispatch → S. Rao sees alert & acknowledges → Office To Call updates → Diya remains absent.
 
 ---
 
 ## In Progress
-- [ ] **A2:** Shared DatePicker & human-readable display formatters + full English/Telugu i18n dictionary + hard-coded text guard test.
-- [ ] **A3:** Fix all Family & Staff screens (no fixed dates/times/exam, dedicated Staff Help, consistent single bottom bar per role with secondary pages inside it + Back button, clear error+retry on every save, 100% EN+TE translations, human-readable dates/labels everywhere).
-- [ ] **A4:** E2E verification of parent absence alert flow & clean screenshot verification (profile sheet closed).
 - [ ] **Part B:** Visual redesign (SVG Bookmark header, `#C2410C`→`#9A3412` gradient, Plus Jakarta Sans hierarchy, Parent Home classes ribbon, Teacher 3-col seat grid, Principal attendance ring & bars, Student tick-rows + Pack My Bag, Office call hero, SVG empty states, haptics + reduced motion).
 - [ ] **Part C:** Real accounts & PostgreSQL/Prisma schema, Argon2/scrypt passwords, lockout, secure storage sessions, sign-out all devices, parental consent gate before under-18 student sign-in, fake dev OTP, remove `x-actor-*` headers & demo pickers from release.
 - [ ] **Part D:** Missing screens (Setup CRUD, Bulk CSV Import commit + error list, Timetable editor + week view, Exam & Fee builders, Calendar event creation & Study Library file upload/viewer, Monthly attendance history, Receipt & Report Card downloads, Push notifications dev-build setup, Change password, Real school Help contact, Privacy Policy, Account Deletion Request) + updated `BRIEF.md` audit table.

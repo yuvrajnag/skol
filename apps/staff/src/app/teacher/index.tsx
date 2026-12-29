@@ -1,9 +1,16 @@
-import { formatINR, formatSchoolDate } from '@schoolchapter/domain';
+import {
+  SchoolDate,
+  addDaysToSchoolDate,
+  formatINR,
+  formatSchoolDate,
+  formatShortSchoolDate,
+} from '@schoolchapter/domain';
 import {
   AccessDeniedState,
   BottomSheet,
   BottomTabBar,
   COLORS,
+  DatePickerField,
   EmptyState,
   ErrorState,
   FONT_SIZES,
@@ -16,6 +23,7 @@ import {
   ProfileSheet,
   QuietButton,
   SPACING,
+  SaveErrorBanner,
   Screen,
   SecondaryButton,
   SectionHeader,
@@ -29,31 +37,41 @@ import {
   clearLocalDraft,
   clearPendingSubmission,
   createModulesApi,
+  formatLeaveStatusLabel,
+  formatLeaveTypeLabel,
+  formatMarkOutcomeLabel,
+  formatMarkStatusLabel,
   loadLocalDraft,
   loadPendingSubmission,
   useApp,
   useAutoRefresh,
   useI18n,
 } from '@schoolchapter/ui';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 type TeacherTab = 'today' | 'classes' | 'exams' | 'mywork';
 
 export default function TeacherHomeScreen() {
   const router = useRouter();
+  const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
   const { api, actor, demoDate, triggerRefresh } = useApp();
   const { language, t, font, interpolate } = useI18n();
   const modApi = useMemo(() => createModulesApi(api), [api]);
 
-  const [tab, setTab] = useState<TeacherTab>('today');
+  const [tab, setTab] = useState<TeacherTab>(
+    tabParam === 'classes' || tabParam === 'exams' || tabParam === 'mywork'
+      ? tabParam
+      : 'today',
+  );
   const [sections, setSections] = useState<TeacherSectionItem[]>([]);
   const [workspace, setWorkspace] = useState<TeacherWorkspaceResponse | null>(null);
   const [draftMap, setDraftMap] = useState<Record<string, boolean>>({});
   const [pendingMap, setPendingMap] = useState<Record<string, PendingRegisterSubmission>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; retry: () => void } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -64,8 +82,12 @@ export default function TeacherHomeScreen() {
   const [topic, setTopic] = useState('Fractions · Unlike denominators');
   const [classwork, setClasswork] = useState('Solved LCM examples on the board.');
   const [homeworkTitle, setHomeworkTitle] = useState('Page 42, questions 1–5');
+  const [homeworkDueDateOverride, setHomeworkDueDate] = useState<SchoolDate | null>(null);
   const [materials, setMaterials] = useState('Mathematics textbook, Geometry box');
   const [saving, setSaving] = useState(false);
+
+  // Real exam sheet selector (no hardcoded single exam!)
+  const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
 
   // Mark entry bottom sheet
   const [markStudent, setMarkStudent] = useState<{
@@ -74,11 +96,17 @@ export default function TeacherHomeScreen() {
     sectionId: string;
   } | null>(null);
   const [markScore, setMarkScore] = useState('18');
-  const [markRemark, setMarkRemark] = useState('Good working');
+  const [markRemark, setMarkRemark] = useState('');
 
-  // Staff leave bottom sheet
+  // Staff leave bottom sheet with real date picker & leave type
   const [leaveSheetOpen, setLeaveSheetOpen] = useState(false);
-  const [leaveReason, setLeaveReason] = useState('Personal family commitment');
+  const [leaveDateOverride, setLeaveDate] = useState<SchoolDate | null>(null);
+  const [leaveType, setLeaveType] = useState<'paid' | 'casual' | 'unpaid'>('paid');
+  const [leaveReason, setLeaveReason] = useState('');
+
+  const defaultTomorrow = addDaysToSchoolDate(demoDate, 1);
+  const homeworkDueDate = homeworkDueDateOverride ?? defaultTomorrow;
+  const leaveDate = leaveDateOverride ?? defaultTomorrow;
 
   const loadData = useCallback(async () => {
     if (!actor) return;
@@ -123,8 +151,12 @@ export default function TeacherHomeScreen() {
 
   const primarySection = sections[0];
   const primaryPending = primarySection ? pendingMap[primarySection.sectionId] : undefined;
+  const examSheets = workspace?.examSheets ?? [];
+  const activeExamSheet =
+    examSheets.find((s) => s.id === selectedExamId) ?? examSheets[0] ?? null;
 
   const handleRetryPending = async (sub: PendingRegisterSubmission) => {
+    setSaveError(null);
     try {
       await api.submitRegister(actor, sub.sectionId, {
         date: sub.date,
@@ -134,14 +166,18 @@ export default function TeacherHomeScreen() {
       await clearPendingSubmission(sub.sectionId, sub.date);
       await clearLocalDraft(sub.sectionId, sub.date);
       triggerRefresh();
-    } catch {
-      setError(t.common.notSentYetBody);
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.notSentYetBody,
+        retry: () => void handleRetryPending(sub),
+      });
     }
   };
 
   const handlePublishLesson = async () => {
     if (!primarySection || saving || !topic.trim()) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await modApi.publishLesson(actor, demoDate, {
         sectionId: primarySection.sectionId,
@@ -150,68 +186,99 @@ export default function TeacherHomeScreen() {
         topic: topic.trim(),
         classwork: classwork.trim(),
         homeworkTitle: homeworkTitle.trim() || undefined,
-        homeworkDueDate: '2027-07-13',
+        homeworkDueDate: homeworkTitle.trim() ? homeworkDueDate : undefined,
         materialsForTomorrow: materials
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean),
       });
       setLessonSheetOpen(false);
-      setFeedback('Lesson published to Class Diary, Homework, Catch-Up & Pack My Bag.');
+      setFeedback(t.teacher.lessonPublishedFeedback);
       await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handlePublishLesson(),
+      });
     } finally {
       setSaving(false);
     }
   };
 
   const handleSaveMark = async (outcome: 'scored' | 'absent') => {
-    if (!markStudent || saving) return;
+    if (!markStudent || !activeExamSheet || saving) return;
     setSaving(true);
+    setSaveError(null);
     try {
       const numeric = Number(markScore);
       await modApi.upsertExamMark(actor, {
         sectionId: markStudent.sectionId,
-        examName: 'Unit Test 1',
-        subject: 'Mathematics',
+        examName: activeExamSheet.examName,
+        subject: activeExamSheet.subject,
         studentId: markStudent.studentId,
-        maxMarks: 20,
+        maxMarks: activeExamSheet.maxMarks,
         marksObtained: outcome === 'scored' ? numeric : undefined,
         outcome,
         remark: markRemark.trim() || undefined,
         submitForApproval: true,
       });
       setMarkStudent(null);
-      setFeedback('Mark saved and sent for principal approval.');
+      setMarkRemark('');
+      setFeedback(t.teacher.markSavedFeedback);
       await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleSaveMark(outcome),
+      });
     } finally {
       setSaving(false);
     }
   };
 
   const handlePunch = async (action: 'check_in' | 'check_out') => {
-    const res = await modApi.recordStaffPunch(actor, demoDate, { action });
-    const stamped =
-      action === 'check_in' ? res.record.checkInAt ?? '' : res.record.checkOutAt ?? '';
-    setFeedback(
-      action === 'check_in'
-        ? `Checked in at ${stamped}.`
-        : `Checked out at ${stamped}. You still count as attended today.`,
-    );
-    await loadData();
+    setSaveError(null);
+    try {
+      const res = await modApi.recordStaffPunch(actor, demoDate, { action });
+      const stamped =
+        action === 'check_in' ? res.record.checkInAt ?? '' : res.record.checkOutAt ?? '';
+      setFeedback(
+        action === 'check_in'
+          ? interpolate(t.teacher.checkedInFeedback, { time: stamped })
+          : interpolate(t.teacher.checkedOutFeedback, { time: stamped }),
+      );
+      await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handlePunch(action),
+      });
+    }
   };
 
   const handleSubmitLeave = async () => {
     if (leaveReason.trim().length < 3 || saving) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await modApi.submitStaffLeave(actor, {
-        leaveType: 'paid',
-        date: '2027-07-13',
+        leaveType,
+        date: leaveDate,
         reason: leaveReason.trim(),
       });
       setLeaveSheetOpen(false);
-      setFeedback('Leave request sent to Principal for 13 Jul 2027.');
+      setLeaveReason('');
+      setFeedback(
+        interpolate(t.teacher.leaveSentFeedback, {
+          date: formatShortSchoolDate(leaveDate, language),
+        }),
+      );
       await loadData();
+    } catch (err) {
+      setSaveError({
+        message: err instanceof Error ? err.message : t.common.serverUnreachableBody,
+        retry: () => void handleSubmitLeave(),
+      });
     } finally {
       setSaving(false);
     }
@@ -223,6 +290,10 @@ export default function TeacherHomeScreen() {
     { key: 'exams', label: t.tabs.exams, icon: 'document-text-outline', activeIcon: 'document-text' },
     { key: 'mywork', label: t.tabs.myWork, icon: 'briefcase-outline', activeIcon: 'briefcase' },
   ];
+
+  const activeExamStudents = activeExamSheet
+    ? (workspace?.students ?? []).filter((s) => s.sectionId === activeExamSheet.sectionId)
+    : [];
 
   return (
     <Screen
@@ -245,13 +316,17 @@ export default function TeacherHomeScreen() {
         ) : undefined
       }
       bottomTabs={
-        <BottomTabBar
-          tabs={tabs}
-          activeKey={tab}
-          onSelect={(k) => setTab(k as TeacherTab)}
-        />
+        <BottomTabBar tabs={tabs} activeKey={tab} onSelect={(k) => setTab(k as TeacherTab)} />
       }
     >
+      {saveError ? (
+        <SaveErrorBanner
+          message={saveError.message}
+          onRetry={saveError.retry}
+          onDismiss={() => setSaveError(null)}
+        />
+      ) : null}
+
       {feedback ? (
         <SurfaceCard tone="soft">
           <Text style={[styles.body, { fontFamily: font('semibold'), color: COLORS.orangeAction }]}>
@@ -265,7 +340,7 @@ export default function TeacherHomeScreen() {
         <ErrorState message={error} onRetry={() => void loadData()} />
       ) : null}
 
-      {/* TAB 1: TODAY (Attendance + Quick Post Lesson + Timetable) */}
+      {/* TAB 1: TODAY */}
       {tab === 'today' ? (
         <>
           {sections.map((sec) => {
@@ -339,13 +414,13 @@ export default function TeacherHomeScreen() {
           {primarySection ? (
             <>
               <SecondaryButton
-                label="Post lesson (Diary, Homework & Bag)"
+                label={t.teacher.postLessonBtn}
                 icon="create-outline"
                 tone="soft"
                 onPress={() => setLessonSheetOpen(true)}
               />
               <SecondaryButton
-                label="Calendar, Syllabus & Notes"
+                label={t.teacher.calendarSyllabusBtn}
                 icon="calendar-outline"
                 onPress={() => router.push('/tools?initialTab=academics')}
               />
@@ -354,7 +429,7 @@ export default function TeacherHomeScreen() {
 
           {workspace && workspace.timetable.length > 0 ? (
             <View style={styles.group}>
-              <SectionHeader title="Today’s timetable" icon="time-outline" />
+              <SectionHeader title={t.teacher.todayTimetable} icon="time-outline" />
               <SurfaceCard>
                 {workspace.timetable
                   .filter((p) => !p.isBreak)
@@ -369,13 +444,15 @@ export default function TeacherHomeScreen() {
                       </Text>
                       <View style={styles.flex}>
                         <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                          {p.subject} · Class {p.sectionName}
+                          {`${p.subject} · ${interpolate(t.common.classWithSection, {
+                            section: p.sectionName,
+                          })}`}
                         </Text>
                         <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
                           {p.substituteName
-                            ? `Covered by ${p.substituteName}`
+                            ? interpolate(t.teacher.coveredBy, { name: p.substituteName })
                             : p.needsCover
-                              ? 'Needs substitute cover'
+                              ? t.teacher.needsSubstituteCover
                               : p.room ?? ''}
                         </Text>
                       </View>
@@ -387,27 +464,32 @@ export default function TeacherHomeScreen() {
         </>
       ) : null}
 
-      {/* TAB 2: CLASSES & LESSON DIARY ("Teach once, use everywhere") */}
+      {/* TAB 2: CLASSES & LESSON DIARY */}
       {tab === 'classes' ? (
         <>
           <PrimaryButton
-            label="Post lesson once"
+            label={t.teacher.postLessonOnce}
             icon="add-circle-outline"
             onPress={() => setLessonSheetOpen(true)}
           />
           <View style={styles.group}>
             <SectionHeader
-              title="Published lessons"
-              subtitle="Every post updates Class Diary, Homework, Catch-Up & Pack My Bag automatically."
+              title={t.teacher.publishedLessons}
+              subtitle={t.teacher.publishedLessonsSub}
               icon="book-outline"
             />
             {!workspace || workspace.lessons.length === 0 ? (
-              <EmptyState message="No lessons posted yet today." />
+              <EmptyState message={t.teacher.noLessonsYet} />
             ) : (
               workspace.lessons.map((l) => (
                 <SurfaceCard key={l.id}>
                   <View style={styles.betweenRow}>
-                    <TagChip label={`${l.subject} · Class ${l.sectionName}`} tone="orange" />
+                    <TagChip
+                      label={`${l.subject} · ${interpolate(t.common.classWithSection, {
+                        section: l.sectionName,
+                      })}`}
+                      tone="orange"
+                    />
                   </View>
                   <Text style={[styles.heading, { fontFamily: font('semibold') }]}>{l.topic}</Text>
                   <Text style={[styles.mutedSmall, { fontFamily: font('medium') }]}>
@@ -416,12 +498,19 @@ export default function TeacherHomeScreen() {
                   <Text style={[styles.body, { fontFamily: font('regular') }]}>{l.classwork}</Text>
                   {l.homeworkTitle ? (
                     <Text style={[styles.hwLine, { fontFamily: font('semibold') }]}>
-                      Homework: {l.homeworkTitle}
+                      {interpolate(t.teacher.homeworkWithTitle, { title: l.homeworkTitle })}
+                      {l.homeworkDueDate
+                        ? ` · ${interpolate(t.common.dueWithDate, {
+                            date: formatShortSchoolDate(l.homeworkDueDate, language),
+                          })}`
+                        : ''}
                     </Text>
                   ) : null}
                   {l.materialsForTomorrow.length > 0 ? (
                     <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                      Pack My Bag: {l.materialsForTomorrow.join(', ')}
+                      {interpolate(t.teacher.packMyBagWithItems, {
+                        items: l.materialsForTomorrow.join(', '),
+                      })}
                     </Text>
                   ) : null}
                 </SurfaceCard>
@@ -431,80 +520,136 @@ export default function TeacherHomeScreen() {
         </>
       ) : null}
 
-      {/* TAB 3: EXAMS & MARK ENTRY */}
+      {/* TAB 3: EXAMS & MARK ENTRY (Real list of exam sheets) */}
       {tab === 'exams' ? (
         <View style={styles.group}>
-          <SectionHeader
-            title="Unit Test 1 · Mathematics (Max 20)"
-            subtitle="Marks stay hidden from families until the Principal approves and publishes."
-            icon="document-text-outline"
-          />
-          {!workspace || workspace.students.length === 0 ? (
-            <EmptyState message="No assigned students." />
+          {examSheets.length > 0 ? (
+            <>
+              <Text style={[styles.mutedSmall, { fontFamily: font('semibold') }]}>
+                {t.teacher.chooseExamSheet}
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.examChipRow}
+              >
+                {examSheets.map((sheet) => {
+                  const selected = activeExamSheet?.id === sheet.id;
+                  return (
+                    <Pressable
+                      key={sheet.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => setSelectedExamId(sheet.id)}
+                      style={[styles.examChip, selected && styles.examChipActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.examChipText,
+                          {
+                            fontFamily: font(selected ? 'semibold' : 'medium'),
+                            color: selected ? COLORS.orangeAction : COLORS.muted,
+                          },
+                        ]}
+                      >
+                        {`${sheet.examName} · ${sheet.subject}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </>
+          ) : null}
+
+          {activeExamSheet ? (
+            <>
+              <SectionHeader
+                title={interpolate(t.teacher.examSheetHeading, {
+                  exam: activeExamSheet.examName,
+                  subject: activeExamSheet.subject,
+                  max: activeExamSheet.maxMarks,
+                })}
+                subtitle={t.teacher.examSheetSub}
+                icon="document-text-outline"
+              />
+              {activeExamStudents.length === 0 ? (
+                <EmptyState message={t.teacher.noAssignedStudents} />
+              ) : (
+                activeExamStudents.map((st) => {
+                  const existing = workspace?.examMarks.find(
+                    (m) =>
+                      m.studentId === st.studentId &&
+                      m.examName === activeExamSheet.examName &&
+                      m.subject === activeExamSheet.subject,
+                  );
+                  return (
+                    <SurfaceCard key={st.studentId}>
+                      <View style={styles.betweenRow}>
+                        <View style={styles.flex}>
+                          <Text style={[styles.body, { fontFamily: font('semibold') }]}>
+                            {`${st.rollNumber} · ${st.fullName}`}
+                          </Text>
+                          <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
+                            {existing
+                              ? existing.outcome === 'scored'
+                                ? `${existing.marksObtained}/${existing.maxMarks} · ${formatMarkStatusLabel(existing.status, t)}`
+                                : `${formatMarkOutcomeLabel(existing.outcome, t)} · ${formatMarkStatusLabel(existing.status, t)}`
+                              : t.teacher.notEnteredYet}
+                          </Text>
+                        </View>
+                        <QuietButton
+                          label={existing ? t.common.edit : t.teacher.enterMark}
+                          tone="accent"
+                          onPress={() => {
+                            setMarkStudent(st);
+                            setMarkScore(
+                              existing?.marksObtained !== undefined
+                                ? String(existing.marksObtained)
+                                : '',
+                            );
+                            setMarkRemark(existing?.remark ?? '');
+                          }}
+                        />
+                      </View>
+                    </SurfaceCard>
+                  );
+                })
+              )}
+            </>
           ) : (
-            workspace.students.map((st) => {
-              const existing = workspace.examMarks.find(
-                (m) => m.studentId === st.studentId && m.subject === 'Mathematics',
-              );
-              return (
-                <SurfaceCard key={st.studentId}>
-                  <View style={styles.betweenRow}>
-                    <View style={styles.flex}>
-                      <Text style={[styles.body, { fontFamily: font('semibold') }]}>
-                        {st.rollNumber} · {st.fullName}
-                      </Text>
-                      <Text style={[styles.mutedSmall, { fontFamily: font('regular') }]}>
-                        {existing
-                          ? existing.outcome === 'scored'
-                            ? `${existing.marksObtained}/${existing.maxMarks} · ${existing.status}`
-                            : `${existing.outcome} · ${existing.status}`
-                          : 'Not entered yet'}
-                      </Text>
-                    </View>
-                    <QuietButton
-                      label={existing ? 'Edit' : 'Enter mark'}
-                      tone="accent"
-                      onPress={() => {
-                        setMarkStudent(st);
-                        setMarkScore(
-                          existing?.marksObtained !== undefined
-                            ? String(existing.marksObtained)
-                            : '18',
-                        );
-                      }}
-                    />
-                  </View>
-                </SurfaceCard>
-              );
-            })
+            <EmptyState message={t.teacher.noExamSheets} />
           )}
         </View>
       ) : null}
 
-      {/* TAB 4: MY WORK (Staff Check-in, Leave Request, Payslips) */}
+      {/* TAB 4: MY WORK (Server-stamped Check-in/Out, DatePicker Leave, Payslips) */}
       {tab === 'mywork' ? (
         <>
           <SurfaceCard>
-            <SectionHeader title="My shift today" icon="time-outline" />
+            <SectionHeader title={t.teacher.myShiftToday} icon="time-outline" />
             <Text style={[styles.body, { fontFamily: font('medium') }]}>
-              Shift: {workspace?.staffAttendance?.shiftStart ?? '08:30'} –{' '}
-              {workspace?.staffAttendance?.shiftEnd ?? '16:00'}
+              {interpolate(t.teacher.shiftWindow, {
+                start: workspace?.staffAttendance?.shiftStart ?? '08:30',
+                end: workspace?.staffAttendance?.shiftEnd ?? '16:00',
+              })}
             </Text>
             <Text style={[styles.mutedBody, { fontFamily: font('regular') }]}>
-              Check-in: {workspace?.staffAttendance?.checkInAt ?? 'Not yet'} · Check-out:{' '}
-              {workspace?.staffAttendance?.checkOutAt ?? 'Not yet'}
+              {interpolate(t.teacher.checkInOutSummary, {
+                inTime: workspace?.staffAttendance?.checkInAt ?? t.common.notYet,
+                outTime: workspace?.staffAttendance?.checkOutAt ?? t.common.notYet,
+              })}
             </Text>
             <View style={styles.rowGap}>
               <View style={styles.flex}>
                 <SecondaryButton
-                  label="Check in (08:25)"
+                  label={t.teacher.checkInNow}
                   selected={Boolean(workspace?.staffAttendance?.checkInAt)}
                   onPress={() => void handlePunch('check_in')}
                 />
               </View>
               <View style={styles.flex}>
                 <SecondaryButton
-                  label="Check out (16:05)"
+                  label={t.teacher.checkOutNow}
                   selected={Boolean(workspace?.staffAttendance?.checkOutAt)}
                   onPress={() => void handlePunch('check_out')}
                 />
@@ -515,24 +660,26 @@ export default function TeacherHomeScreen() {
           <SurfaceCard>
             <View style={styles.betweenRow}>
               <StatTile
-                label="Paid leave balance"
-                value={`${workspace?.leaveBalance ?? 6} days`}
+                label={t.teacher.paidLeaveBalance}
+                value={interpolate(t.teacher.daysCount, {
+                  count: workspace?.leaveBalance ?? 6,
+                })}
                 tone="accent"
               />
             </View>
             <SecondaryButton
-              label="Request leave (13 Jul)"
+              label={t.teacher.requestLeave}
               icon="calendar-outline"
               tone="soft"
               onPress={() => setLeaveSheetOpen(true)}
             />
             {workspace?.myLeaves.map((lv) => (
               <View key={lv.id} style={styles.betweenRow}>
-                <Text style={[styles.body, { fontFamily: font('medium') }]}>
-                  {lv.date} · {lv.reason}
+                <Text style={[styles.body, { fontFamily: font('medium'), flex: 1 }]}>
+                  {`${formatShortSchoolDate(lv.date, language)} · ${lv.reason}`}
                 </Text>
                 <TagChip
-                  label={lv.status}
+                  label={formatLeaveStatusLabel(lv.status, t)}
                   tone={
                     lv.status === 'approved'
                       ? 'good'
@@ -546,14 +693,14 @@ export default function TeacherHomeScreen() {
           </SurfaceCard>
 
           <View style={styles.group}>
-            <SectionHeader title="My payslips" icon="wallet-outline" />
+            <SectionHeader title={t.teacher.myPayslips} icon="wallet-outline" />
             {!workspace || workspace.myPayslips.length === 0 ? (
-              <EmptyState message="No released payslips yet." />
+              <EmptyState message={t.teacher.noPayslipsYet} />
             ) : (
               workspace.myPayslips.map((slip) => (
                 <SurfaceCard key={slip.id}>
                   <View style={styles.betweenRow}>
-                    <View>
+                    <View style={styles.flex}>
                       <Text style={[styles.heading, { fontFamily: font('semibold') }]}>
                         {slip.periodLabel}
                       </Text>
@@ -562,16 +709,26 @@ export default function TeacherHomeScreen() {
                       </Text>
                     </View>
                     <TagChip
-                      label={slip.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
+                      label={
+                        slip.paymentStatus === 'paid'
+                          ? t.labels.payslipPaid
+                          : t.labels.payslipUnpaid
+                      }
                       tone={slip.paymentStatus === 'paid' ? 'good' : 'warn'}
                     />
                   </View>
                   <Text style={[styles.mutedBody, { fontFamily: font('regular') }]}>
-                    Base {formatINR(slip.basePay)} + Allowances {formatINR(slip.allowances)} + Extra
-                    duty {formatINR(slip.extraDuty)} − Deductions {formatINR(slip.deductions)}
+                    {interpolate(t.teacher.payslipBreakdown, {
+                      base: formatINR(slip.basePay),
+                      allowances: formatINR(slip.allowances),
+                      extra: formatINR(slip.extraDuty),
+                      deductions: formatINR(slip.deductions),
+                    })}
                   </Text>
                   <Text style={[styles.heroSmall, { fontFamily: font('bold') }]}>
-                    Net pay: {formatINR(slip.netPay)}
+                    {interpolate(t.teacher.netPayWithAmount, {
+                      amount: formatINR(slip.netPay),
+                    })}
                   </Text>
                 </SurfaceCard>
               ))
@@ -580,24 +737,39 @@ export default function TeacherHomeScreen() {
         </>
       ) : null}
 
-      {/* Post Lesson Sheet */}
+      {/* Post Lesson Sheet with DatePickerField */}
       <BottomSheet
         visible={lessonSheetOpen}
-        title="Post lesson once"
+        title={t.teacher.postLessonOnce}
         onClose={() => setLessonSheetOpen(false)}
       >
-        <FormField label="Subject" value={subject} onChangeText={setSubject} />
-        <FormField label="Chapter" value={chapter} onChangeText={setChapter} />
-        <FormField label="Topic" value={topic} onChangeText={setTopic} />
-        <FormField label="Classwork" value={classwork} onChangeText={setClasswork} multiline />
-        <FormField label="Homework" value={homeworkTitle} onChangeText={setHomeworkTitle} />
+        <FormField label={t.teacher.subjectLabel} value={subject} onChangeText={setSubject} />
+        <FormField label={t.teacher.chapterLabel} value={chapter} onChangeText={setChapter} />
+        <FormField label={t.teacher.topicLabel} value={topic} onChangeText={setTopic} />
         <FormField
-          label="Materials for tomorrow (comma separated)"
+          label={t.teacher.classworkLabel}
+          value={classwork}
+          onChangeText={setClasswork}
+          multiline
+        />
+        <FormField
+          label={t.teacher.homeworkLabel}
+          value={homeworkTitle}
+          onChangeText={setHomeworkTitle}
+        />
+        <DatePickerField
+          label={t.teacher.homeworkDueDateLabel}
+          value={homeworkDueDate}
+          baseDate={demoDate}
+          onChange={setHomeworkDueDate}
+        />
+        <FormField
+          label={t.teacher.materialsLabel}
           value={materials}
           onChangeText={setMaterials}
         />
         <PrimaryButton
-          label="Publish to class & families"
+          label={t.teacher.publishToClassBtn}
           loading={saving}
           onPress={() => void handlePublishLesson()}
         />
@@ -606,42 +778,70 @@ export default function TeacherHomeScreen() {
       {/* Enter Mark Sheet */}
       <BottomSheet
         visible={Boolean(markStudent)}
-        title={markStudent ? `Marks · ${markStudent.fullName}` : ''}
+        title={
+          markStudent ? interpolate(t.teacher.marksSheetTitle, { name: markStudent.fullName }) : ''
+        }
         onClose={() => setMarkStudent(null)}
       >
         <FormField
-          label="Score out of 20 (0 is valid)"
+          label={interpolate(t.teacher.scoreOutOfLabel, {
+            max: activeExamSheet?.maxMarks ?? 20,
+          })}
           value={markScore}
           onChangeText={setMarkScore}
           keyboardType="numeric"
         />
-        <FormField label="Remark" value={markRemark} onChangeText={setMarkRemark} />
+        <FormField label={t.teacher.remarkLabel} value={markRemark} onChangeText={setMarkRemark} />
         <PrimaryButton
-          label="Submit mark for approval"
+          label={t.teacher.submitMarkForApproval}
           loading={saving}
+          disabled={markScore.trim().length === 0}
           onPress={() => void handleSaveMark('scored')}
         />
         <SecondaryButton
-          label="Mark absent for exam"
+          label={t.teacher.markAbsentForExam}
           onPress={() => void handleSaveMark('absent')}
         />
       </BottomSheet>
 
-      {/* Request Leave Sheet */}
+      {/* Request Leave Sheet with DatePickerField */}
       <BottomSheet
         visible={leaveSheetOpen}
-        title="Request paid leave (13 Jul)"
+        title={t.teacher.requestLeaveTitle}
         onClose={() => setLeaveSheetOpen(false)}
       >
+        <DatePickerField
+          label={t.teacher.leaveDateLabel}
+          value={leaveDate}
+          baseDate={demoDate}
+          onChange={setLeaveDate}
+        />
+        <View style={styles.group}>
+          <Text style={[styles.mutedSmall, { fontFamily: font('semibold') }]}>
+            {t.teacher.leaveTypeLabel}
+          </Text>
+          <View style={styles.rowGap}>
+            {(['paid', 'casual', 'unpaid'] as const).map((lt) => (
+              <View key={lt} style={styles.flex}>
+                <SecondaryButton
+                  label={formatLeaveTypeLabel(lt, t)}
+                  selected={leaveType === lt}
+                  onPress={() => setLeaveType(lt)}
+                />
+              </View>
+            ))}
+          </View>
+        </View>
         <FormField
-          label="Reason"
+          label={t.teacher.reasonLabel}
           value={leaveReason}
           onChangeText={setLeaveReason}
           multiline
         />
         <PrimaryButton
-          label="Send to Principal"
+          label={t.teacher.sendToPrincipal}
           loading={saving}
+          disabled={leaveReason.trim().length < 3}
           onPress={() => void handleSubmitLeave()}
         />
       </BottomSheet>
@@ -677,4 +877,20 @@ const styles = StyleSheet.create({
   ttRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, paddingVertical: SPACING.xs },
   ttTime: { width: 55, fontSize: FONT_SIZES.label, color: COLORS.orangeAction },
   rowBorder: { borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  examChipRow: { gap: SPACING.xs, paddingBottom: SPACING.xs },
+  examChip: {
+    minHeight: LAYOUT.minTouchTarget,
+    paddingHorizontal: SPACING.md,
+    borderRadius: LAYOUT.cardRadius,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    backgroundColor: COLORS.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  examChipActive: {
+    backgroundColor: COLORS.orangeSoft,
+    borderColor: COLORS.orange,
+  },
+  examChipText: { fontSize: FONT_SIZES.label },
 });

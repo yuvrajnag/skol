@@ -16,6 +16,7 @@ const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
 
 jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
+  useLocalSearchParams: () => ({}),
 }));
 
 jest.mock('@expo/vector-icons', () => ({
@@ -173,5 +174,79 @@ describe('SchoolChapter Parent and Student screens', () => {
     expect(screen.getByText('Present')).toBeTruthy();
     expect(screen.queryByText('OK, I know')).toBeNull();
     expect(screen.queryByText('School messages')).toBeNull();
+  });
+
+  it('shows a clear save-error banner with Try again when acknowledging an absence notice fails', async () => {
+    const fakeApi = new SchoolChapterApiClient('http://localhost:4000');
+    jest.spyOn(fakeApi, 'getHealth').mockResolvedValue({
+      ok: true,
+      demoDate: '2027-07-12',
+      includeFortyStudentSection: false,
+      noticeWindowMinutes: 5,
+    });
+    jest.spyOn(fakeApi, 'getGuardianDay').mockResolvedValue({
+      date: '2027-07-12',
+      children: [
+        {
+          student: {
+            id: LAKEVIEW_IDS.studentDiya,
+            organisationId: LAKEVIEW_IDS.org,
+            admissionId: '00071',
+            fullName: 'Diya Rao',
+            active: true,
+          },
+          branchName: 'Madhapur',
+          sectionName: '7A',
+          gradeName: 'Class 7',
+          rollNumber: '02',
+          isSingleBranch: false,
+          attendance: {
+            studentId: LAKEVIEW_IDS.studentDiya,
+            sectionId: LAKEVIEW_IDS.secMadhapur7A,
+            branchId: LAKEVIEW_IDS.branchMadhapur,
+            date: '2027-07-12',
+            status: 'absent',
+            registerStatus: 'submitted',
+            isRegisterSynced: true,
+          },
+          notices: [
+            {
+              id: 'notice_diya_fail',
+              type: 'absence',
+              deliveryStatus: 'sent',
+              schoolName: 'Lakeview School',
+              studentDisplayName: 'Diya Rao',
+              date: '2027-07-12',
+              sentAt: '2027-07-12T03:50:00.000Z',
+            },
+          ],
+          acknowledgements: [],
+        },
+      ],
+    });
+    const respondSpy = jest
+      .spyOn(fakeApi, 'respondToNotice')
+      .mockRejectedValueOnce(new Error('Network timeout'))
+      .mockResolvedValueOnce({
+        acknowledgement: { id: 'ack_retry', action: 'acknowledged' },
+      });
+
+    await render(
+      <I18nProvider>
+        <AppProvider apiClient={fakeApi}>
+          <SignInWrapper persona={sRaoPersona}>
+            <ParentHomeScreen />
+          </SignInWrapper>
+        </AppProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText('OK, I know')).toBeTruthy());
+    await fireEvent.press(screen.getByText('OK, I know'));
+    await waitFor(() => expect(screen.getByText('Could not save')).toBeTruthy());
+    expect(screen.getByText('Network timeout')).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('Try again'));
+    await waitFor(() => expect(respondSpy).toHaveBeenCalledTimes(2));
   });
 });
