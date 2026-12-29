@@ -296,7 +296,7 @@ export async function handleSchoolModuleRoute(args: {
       done: body.done,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { completion: res.completion } };
   }
 
@@ -315,7 +315,7 @@ export async function handleSchoolModuleRoute(args: {
       reference: body.reference,
       now,
     });
-    store.updateModules(nextMod);
+    await store.updateModules(nextMod);
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -340,7 +340,7 @@ export async function handleSchoolModuleRoute(args: {
       reason: body.reason,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { request: res.request } };
   }
 
@@ -352,7 +352,7 @@ export async function handleSchoolModuleRoute(args: {
     }
     const announcementId = decodeURIComponent(rsvpMatch[1]!);
     const nextMod = toggleAnnouncementRsvp(mod, { announcementId, personId: actor.personId });
-    store.updateModules(nextMod);
+    await store.updateModules(nextMod);
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -463,7 +463,7 @@ export async function handleSchoolModuleRoute(args: {
       authorPersonId: actor.personId,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { lesson: res.lesson } };
   }
 
@@ -487,7 +487,7 @@ export async function handleSchoolModuleRoute(args: {
       actorPersonId: actor.personId,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { entry: res.entry } };
   }
 
@@ -504,7 +504,7 @@ export async function handleSchoolModuleRoute(args: {
       action: body.action,
       timeLabel: serverTimeLabel,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { record: res.record } };
   }
 
@@ -521,7 +521,7 @@ export async function handleSchoolModuleRoute(args: {
       reason: body.reason,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { leave: res.leave } };
   }
 
@@ -739,7 +739,7 @@ export async function handleSchoolModuleRoute(args: {
       recordedByPersonId: actor.personId,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { receipt: res.receipt } };
   }
 
@@ -762,7 +762,7 @@ export async function handleSchoolModuleRoute(args: {
       date,
       recordedByPersonId: actor.personId,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { expense: res.expense } };
   }
 
@@ -786,7 +786,7 @@ export async function handleSchoolModuleRoute(args: {
       authorPersonId: actor.personId,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { announcement: res.announcement } };
   }
 
@@ -804,7 +804,7 @@ export async function handleSchoolModuleRoute(args: {
       enrolledStudents,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { publishedCount: res.publishedCount } };
   }
 
@@ -825,7 +825,7 @@ export async function handleSchoolModuleRoute(args: {
       approve: body.approve,
       reviewerPersonId: actor.personId,
     });
-    store.updateModules(nextMod);
+    await store.updateModules(nextMod);
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -842,7 +842,7 @@ export async function handleSchoolModuleRoute(args: {
       approve: body.approve,
       reviewerPersonId: actor.personId,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { leave: res.leave } };
   }
 
@@ -853,7 +853,7 @@ export async function handleSchoolModuleRoute(args: {
     }
     const body = AssignSubstituteBody.parse(await readBody());
     const res = assignSubstituteToPeriod(mod, body);
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { period: res.period } };
   }
 
@@ -871,7 +871,7 @@ export async function handleSchoolModuleRoute(args: {
       paymentReference: body.paymentReference,
       now,
     });
-    store.updateModules(res.modules);
+    await store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { payslip: res.payslip } };
   }
 

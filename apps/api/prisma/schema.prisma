@@ -1,6 +1,6 @@
 // Production PostgreSQL + Prisma schema for SchoolChapter (Mumbai region target: ap-south-1).
-// Preserves all privacy rules (no Aadhaar, religion, caste, biometrics, location, or medical fields)
-// and enforces organisationId + branchId scoping across every school-owned table.
+// Every domain entity is stored in its own normalized relational table (NO single-JSON snapshot table!).
+// Preserves all privacy rules (no Aadhaar, religion, caste, biometrics, location, or medical fields).
 
 generator client {
   provider = "prisma-client-js"
@@ -12,7 +12,7 @@ datasource db {
 }
 
 model Organisation {
-  id              String   @id @default(cuid())
+  id              String   @id
   name            String
   displayName     String
   schoolCode      String   @unique
@@ -21,7 +21,7 @@ model Organisation {
   currency        String   @default("INR")
   officePhone     String?
   officeEmail     String?
-  createdAt       DateTime @default(now())
+  createdAt       String
 
   branches        Branch[]
   people          Person[]
@@ -30,7 +30,7 @@ model Organisation {
 }
 
 model Branch {
-  id             String       @id @default(cuid())
+  id             String       @id
   organisationId String
   name           String
   code           String
@@ -38,7 +38,9 @@ model Branch {
   state          String       @default("Telangana")
   active         Boolean      @default(true)
 
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  academicYears  AcademicYear[]
+  grades         Grade[]
   sections       Section[]
   registers      Register[]
   followUps      FollowUp[]
@@ -46,34 +48,60 @@ model Branch {
   @@index([organisationId])
 }
 
+model AcademicYear {
+  id             String  @id
+  organisationId String
+  branchId       String
+  label          String
+  startDate      String
+  endDate        String
+  isCurrent      Boolean @default(true)
+
+  branch         Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, branchId])
+}
+
+model Grade {
+  id             String @id
+  organisationId String
+  branchId       String
+  name           String
+  code           String
+  sortOrder      Int
+
+  branch         Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, branchId])
+}
+
 model Section {
-  id                   String      @id @default(cuid())
+  id                   String      @id
   organisationId       String
   branchId             String
-  academicYearLabel    String
-  gradeCode            String
+  academicYearId       String
+  gradeId              String
   name                 String
+  sectionLabel         String
   classTeacherPersonId String?
 
-  branch               Branch      @relation(fields: [branchId], references: [id])
-  enrolments           Enrolment[]
-  registers            Register[]
+  branch         Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  enrolments     Enrolment[]
+  registers      Register[]
 
-  @@unique([branchId, academicYearLabel, name])
   @@index([organisationId, branchId])
 }
 
 model Person {
-  id                String             @id @default(cuid())
+  id                String             @id
   organisationId    String
   fullName          String
   preferredLanguage String             @default("en")
-  mobileNumber      String?
-  phoneHash         String?
+  contactLabel      String?
   active            Boolean            @default(true)
   createdAt         DateTime           @default(now())
 
-  organisation      Organisation       @relation(fields: [organisationId], references: [id])
+  organisation      Organisation       @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   roleGrants        RoleGrant[]
   credential        AccountCredential?
   sessions          AuthSession[]
@@ -86,101 +114,117 @@ model Person {
 model AccountCredential {
   id                 String    @id @default(cuid())
   personId           String    @unique
+  mobileNumber       String?
   passwordHash       String?
   mustChangePassword Boolean   @default(false)
   failedAttempts     Int       @default(0)
-  lockedUntil        DateTime?
-  consentAcceptedAt  DateTime?
-  updatedAt          DateTime  @updatedAt
+  lockedUntil        String?
+  consentAcceptedAt  String?
 
-  person             Person    @relation(fields: [personId], references: [id])
+  person             Person    @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@index([mobileNumber])
 }
 
 model AuthSession {
-  id             String    @id @default(cuid())
+  id             String  @id
   organisationId String
   personId       String
   role           String
   context        String
   branchId       String?
   deviceId       String
-  tokenHash      String    @unique
-  expiresAt      DateTime
-  revokedAt      DateTime?
-  createdAt      DateTime  @default(now())
+  tokenHash      String  @unique
+  createdAt      String
+  expiresAt      String
+  revokedAt      String?
 
-  person         Person    @relation(fields: [personId], references: [id])
+  person         Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@index([personId, revokedAt])
 }
 
 model DeviceTrust {
-  id         String   @id @default(cuid())
-  personId   String
-  deviceId   String
-  trustedAt  DateTime @default(now())
+  id        String @id @default(cuid())
+  personId  String
+  deviceId  String
 
-  person     Person   @relation(fields: [personId], references: [id])
+  person    Person @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@unique([personId, deviceId])
 }
 
 model OtpChallenge {
-  id           String    @id @default(cuid())
+  id           String  @id
   mobileNumber String
   purpose      String
   codeHash     String
-  attempts     Int       @default(0)
-  expiresAt    DateTime
-  consumedAt   DateTime?
-  createdAt    DateTime  @default(now())
+  personId     String?
+  deviceId     String?
+  attempts     Int     @default(0)
+  expiresAt    String
+  consumedAt   String?
 
   @@index([mobileNumber, purpose])
 }
 
 model StaffInvitation {
-  id              String    @id @default(cuid())
-  organisationId  String
-  branchId        String?
-  fullName        String
-  mobileNumber    String
-  role            String
-  inviteCodeHash  String    @unique
-  invitedById     String
-  acceptedAt      DateTime?
-  expiresAt       DateTime
-  createdAt       DateTime  @default(now())
+  id                String  @id
+  organisationId    String
+  branchId          String?
+  fullName          String
+  mobileNumber      String
+  role              String
+  inviteCode        String  @unique
+  invitedByPersonId String
+  createdAt         String
+  acceptedAt        String?
 
   @@index([organisationId, mobileNumber])
 }
 
 model ParentalConsent {
-  id               String   @id @default(cuid())
-  organisationId   String
-  studentId        String   @unique
+  id               String @id @default(cuid())
+  studentId        String @unique
   guardianPersonId String
-  grantedAt        DateTime @default(now())
-  policyVersion    String   @default("1.0")
+  grantedAt        String
+  policyVersion    String @default("1.0")
 }
 
 model RoleGrant {
-  id             String    @id @default(cuid())
+  id             String  @id
   organisationId String
   personId       String
   role           String
   branchId       String?
   context        String
-  active         Boolean   @default(true)
-  grantedAt      DateTime  @default(now())
-  revokedAt      DateTime?
+  active         Boolean @default(true)
+  grantedAt      String
+  revokedAt      String?
 
-  person         Person    @relation(fields: [personId], references: [id])
+  person         Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@index([organisationId, personId])
 }
 
+model TeachingAssignment {
+  id             String  @id
+  organisationId String
+  branchId       String
+  academicYearId String
+  sectionId      String
+  personId       String
+  isClassTeacher Boolean @default(false)
+  startDate      String
+  endDate        String?
+  active         Boolean @default(true)
+
+  @@index([organisationId, personId])
+  @@index([sectionId])
+}
+
 model Student {
-  id             String         @id @default(cuid())
+  id             String         @id
   organisationId String
   admissionId    String
   fullName       String
@@ -188,7 +232,7 @@ model Student {
   personId       String?
   active         Boolean        @default(true)
 
-  organisation   Organisation   @relation(fields: [organisationId], references: [id])
+  organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   enrolments     Enrolment[]
   guardianLinks  GuardianLink[]
 
@@ -196,9 +240,11 @@ model Student {
 }
 
 model Enrolment {
-  id             String  @id @default(cuid())
+  id             String  @id
   organisationId String
   branchId       String
+  academicYearId String
+  gradeId        String
   sectionId      String
   studentId      String
   rollNumber     String
@@ -206,46 +252,47 @@ model Enrolment {
   endDate        String?
   status         String  @default("active")
 
-  section        Section @relation(fields: [sectionId], references: [id])
-  student        Student @relation(fields: [studentId], references: [id])
+  section        Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  student        Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@index([organisationId, sectionId])
+  @@index([studentId])
 }
 
 model GuardianLink {
-  id                String    @id @default(cuid())
+  id                String  @id
   organisationId    String
   studentId         String
   guardianPersonId  String
   relationship      String
-  verified          Boolean   @default(false)
-  active            Boolean   @default(true)
-  canReceiveNotices Boolean   @default(true)
-  whatsappOptIn     Boolean   @default(false)
-  mediaConsent      Boolean   @default(false)
-  linkedAt          DateTime  @default(now())
-  revokedAt         DateTime?
+  verified          Boolean @default(false)
+  active            Boolean @default(true)
+  canReceiveNotices Boolean @default(true)
+  linkedAt          String
+  revokedAt         String?
 
-  student           Student   @relation(fields: [studentId], references: [id])
+  student           Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@index([organisationId, guardianPersonId])
 }
 
 model Register {
-  id                  String             @id @default(cuid())
+  id                  String             @id
   organisationId      String
   branchId            String
+  academicYearId      String
   sectionId           String
   date                String
   status              String
+  syncStatus          String             @default("synced")
   version             Int                @default(1)
   submittedByPersonId String?
-  submittedAt         DateTime?
-  lastIdempotencyKey  String             @unique
-  updatedAt           DateTime           @updatedAt
+  submittedAt         String?
+  lastIdempotencyKey  String?
+  updatedAt           String
 
-  branch              Branch             @relation(fields: [branchId], references: [id])
-  section             Section            @relation(fields: [sectionId], references: [id])
+  branch              Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  section             Section            @relation(fields: [sectionId], references: [id], onDelete: Cascade)
   entries             RegisterEntry[]
   revisions           RegisterRevision[]
 
@@ -253,57 +300,80 @@ model Register {
 }
 
 model RegisterEntry {
-  id               String   @id @default(cuid())
+  id               String   @id
   organisationId   String
   branchId         String
+  sectionId        String
   registerId       String
   studentId        String
   date             String
   status           String
   markedByPersonId String?
-  updatedAt        DateTime @updatedAt
+  markedAt         String?
+  updatedAt        String
 
-  register         Register @relation(fields: [registerId], references: [id])
+  register         Register @relation(fields: [registerId], references: [id], onDelete: Cascade)
 
   @@unique([studentId, date])
 }
 
 model RegisterRevision {
-  id             String   @id @default(cuid())
-  organisationId String
-  branchId       String
-  registerId     String
-  studentId      String
-  previousStatus String
-  newStatus      String
-  actorPersonId  String
-  actorRole      String
-  reason         String
-  occurredAt     DateTime @default(now())
-  idempotencyKey String   @unique
+  id              String   @id
+  organisationId  String
+  branchId        String
+  registerId      String
+  registerEntryId String
+  studentId       String
+  date            String
+  previousStatus  String
+  newStatus       String
+  actorPersonId   String
+  actorRole       String
+  reason          String
+  occurredAt      String
+  idempotencyKey  String   @unique
 
-  register       Register @relation(fields: [registerId], references: [id])
+  register        Register @relation(fields: [registerId], references: [id], onDelete: Cascade)
 }
 
 model Notice {
-  id               String    @id @default(cuid())
+  id                 String  @id
+  organisationId     String
+  branchId           String
+  studentId          String
+  registerId         String
+  registerEntryId    String
+  guardianPersonId   String
+  date               String
+  type               String
+  deliveryStatus     String
+  schoolName         String
+  studentDisplayName String
+  correctedToStatus  String?
+  createdAt          String
+  sendAfter          String
+  sentAt             String?
+  cancelledAt        String?
+  cancelReason       String?
+  linkedNoticeId     String?
+  idempotencyKey     String  @unique
+}
+
+model AcknowledgementRecord {
+  id               String  @id
   organisationId   String
   branchId         String
+  noticeId         String
   studentId        String
-  registerId       String
   guardianPersonId String
-  date             String
-  type             String
-  deliveryStatus   String
-  sendAfter        DateTime
-  sentAt           DateTime?
-  cancelledAt      DateTime?
-  linkedNoticeId   String?
-  idempotencyKey   String    @unique
+  action           String
+  note             String?
+  occurredAt       String
+  idempotencyKey   String  @unique
 }
 
 model FollowUp {
-  id                 String    @id @default(cuid())
+  id                 String  @id
   organisationId     String
   branchId           String
   sectionId          String
@@ -315,20 +385,19 @@ model FollowUp {
   status             String
   assignedToPersonId String?
   callOutcome        String?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
-  closedAt           DateTime?
+  createdAt          String
+  updatedAt          String
+  closedAt           String?
 
-  branch             Branch    @relation(fields: [branchId], references: [id])
+  branch             Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
 }
 
 model TimetableSlot {
-  id                 String  @id @default(cuid())
+  id                 String  @id
   organisationId     String
   branchId           String
   sectionId          String
-  dayOfWeek          Int     @default(1) // 1=Mon .. 6=Sat
-  date               String?
+  date               String
   periodNumber       Int
   startTime          String
   endTime            String
@@ -339,11 +408,11 @@ model TimetableSlot {
   isBreak            Boolean @default(false)
   needsCover         Boolean @default(false)
 
-  @@index([organisationId, sectionId, dayOfWeek])
+  @@index([organisationId, sectionId])
 }
 
 model LessonRecord {
-  id                   String   @id @default(cuid())
+  id                   String   @id
   organisationId       String
   branchId             String
   sectionId            String
@@ -356,13 +425,38 @@ model LessonRecord {
   homeworkDueDate      String?
   materialsForTomorrow String[]
   authorPersonId       String
-  publishedAt          DateTime @default(now())
+  publishedAt          String
 
   @@index([organisationId, sectionId, date])
 }
 
+model HomeworkCompletionRecord {
+  id             String @id
+  organisationId String
+  lessonPostId   String
+  studentId      String
+  status         String
+  updatedAt      String
+
+  @@unique([lessonPostId, studentId])
+}
+
+model HomeworkSubmissionRecord {
+  id              String  @id
+  organisationId  String
+  lessonPostId    String
+  studentId       String
+  submissionText  String
+  attachmentLabel String?
+  status          String
+  teacherFeedback String?
+  submittedAt     String
+
+  @@index([organisationId, studentId])
+}
+
 model ExamSheetRecord {
-  id             String @id @default(cuid())
+  id             String @id
   organisationId String
   branchId       String
   sectionId      String
@@ -375,7 +469,7 @@ model ExamSheetRecord {
 }
 
 model ExamMarkRecord {
-  id                String   @id @default(cuid())
+  id                String  @id
   organisationId    String
   branchId          String
   sectionId         String
@@ -388,13 +482,13 @@ model ExamMarkRecord {
   remark            String?
   status            String
   updatedByPersonId String
-  updatedAt         DateTime @updatedAt
+  updatedAt         String
 
   @@unique([sectionId, examName, subject, studentId])
 }
 
 model FeeAccountRecord {
-  id                String    @id @default(cuid())
+  id                String  @id
   organisationId    String
   branchId          String
   studentId         String
@@ -402,17 +496,17 @@ model FeeAccountRecord {
   termLabel         String
   dueDate           String
   billedAmount      Int
-  concessionAmount  Int       @default(0)
-  paidAmount        Int       @default(0)
+  concessionAmount  Int     @default(0)
+  paidAmount        Int     @default(0)
   disputedReference String?
-  disputedAt        DateTime?
+  disputedAt        String?
 
   @@index([organisationId, studentId])
 }
 
 model FeeReceiptRecord {
-  id                 String   @id @default(cuid())
-  receiptNumber      String   @unique
+  id                 String  @id
+  receiptNumber      String  @unique
   organisationId     String
   branchId           String
   studentId          String
@@ -421,48 +515,292 @@ model FeeReceiptRecord {
   mode               String
   reference          String?
   recordedByPersonId String
-  paidAt             DateTime @default(now())
+  paidAt             String
+  reversedAt         String?
+  reversalReason     String?
+  reversedByPersonId String?
+}
+
+model ExpenseRecord {
+  id                 String @id
+  organisationId     String
+  branchId           String
+  date               String
+  category           String
+  payee              String
+  amount             Int
+  recordedByPersonId String
+  status             String @default("approved")
+
+  @@index([organisationId, branchId])
+}
+
+model StaffAttendanceRecord {
+  id             String  @id
+  organisationId String
+  branchId       String
+  personId       String
+  date           String
+  shiftStart     String
+  shiftEnd       String
+  checkInAt      String?
+  checkOutAt     String?
+  status         String
+
+  @@unique([personId, date])
+}
+
+model StaffLeaveRecord {
+  id                 String  @id
+  organisationId     String
+  branchId           String
+  personId           String
+  leaveType          String
+  date               String
+  reason             String
+  status             String
+  reviewedByPersonId String?
+  createdAt          String
+}
+
+model StaffLeaveBalanceRecord {
+  personId   String @id
+  daysRemain Int
+}
+
+model PayslipRecord {
+  id               String  @id
+  organisationId   String
+  branchId         String
+  personId         String
+  employeeName     String
+  designation      String
+  periodLabel      String
+  basePay          Int
+  allowances       Int
+  extraDuty        Int     @default(0)
+  deductions       Int
+  netPay           Int
+  approvalStatus   String
+  paymentStatus    String
+  paymentReference String?
+  updatedAt        String
+}
+
+model AnnouncementRecord {
+  id             String   @id
+  organisationId String
+  branchId       String?
+  sectionId      String?
+  kind           String
+  title          String
+  body           String
+  eventDate      String?
+  authorPersonId String
+  publishedAt    String
+  rsvpPersonIds  String[]
+}
+
+model StudentLeaveRecord {
+  id                 String  @id
+  organisationId     String
+  branchId           String
+  sectionId          String
+  studentId          String
+  guardianPersonId   String
+  fromDate           String
+  toDate             String
+  reason             String
+  status             String
+  reviewedByPersonId String?
+  createdAt          String
+}
+
+model ImportBatchRecord {
+  id            String  @id
+  createdAt     String
+  actorPersonId String
+  totalRows     Int
+  importedCount Int
+  undone        Boolean @default(false)
+}
+
+model CalendarEventRecord {
+  id              String   @id
+  organisationId  String
+  branchId        String?
+  date            String
+  title           String
+  category        String
+  location        String?
+  requiredItems   String[]
+  requiresConsent Boolean  @default(false)
+  requiresRsvp    Boolean  @default(false)
+  acknowledgedBy  String[]
+  rsvpBy          String[]
+  consentedBy     String[]
+}
+
+model SyllabusChapterRecord {
+  id                 String  @id
+  organisationId     String
+  branchId           String
+  gradeCode          String
+  subject            String
+  chapterNumber      Int
+  title              String
+  status             String
+  includedInNextExam Boolean @default(false)
+  updatedAt          String
+}
+
+model StudyResourceRecord {
+  id                 String @id
+  organisationId     String
+  branchId           String
+  sectionId          String
+  subject            String
+  chapterTitle       String
+  title              String
+  fileType           String
+  fileSizeLabel      String
+  summary            String
+  uploadedByPersonId String
+  uploadedAt         String
+}
+
+model StudentRemarkRecord {
+  id             String @id
+  organisationId String
+  branchId       String
+  studentId      String
+  category       String
+  visibility     String
+  text           String
+  authorPersonId String
+  createdAt      String
+}
+
+model PhotoAlbumRecord {
+  id                   String   @id
+  organisationId       String
+  branchId             String
+  sectionId            String?
+  title                String
+  eventDate            String
+  photoCount           Int
+  storageMb            Float
+  mediaConsentVerified Boolean  @default(false)
+  removalRequestedBy   String[]
+}
+
+model StaffDirectoryRecord {
+  personId        String   @id
+  staffCode       String
+  fullName        String
+  branchId        String
+  department      String
+  designation     String
+  employmentType  String
+  joiningDate     String
+  shiftLabel      String
+  status          String
+  assignedClasses String[]
+  openIssuesCount Int      @default(0)
+}
+
+model PayrollCloseRecord {
+  id                 String  @id
+  periodLabel        String
+  stage              String
+  preparedByPersonId String
+  approvedByPersonId String?
+  updatedAt          String
+}
+
+model WhatsAppWalletRecord {
+  id                String @id
+  creditBalanceInr  Float
+  ratePerMessageInr Float
+  monthlyCapInr     Float
+  spentThisMonthInr Float
+  optedInGuardians  Int
+  optedOutGuardians Int
+}
+
+model WhatsAppLogRecord {
+  id             String  @id
+  organisationId String
+  studentName    String
+  guardianName   String
+  templateType   String
+  deliveryStatus String
+  acknowledged   Boolean
+  costInr        Float
+  occurredAt     String
+}
+
+model SchoolSettingRecord {
+  id                             String  @id
+  demoDate                       String
+  includeFortyStudentSection     Boolean @default(false)
+  organisationName               String
+  schoolCode                     String
+  board                          String
+  medium                         String
+  academicYearLabel              String
+  absenceWindowMinutes           Int     @default(5)
+  lateCountsAsAttending          Boolean @default(true)
+  allowStudentFeeSummary         Boolean @default(false)
+  requireSeparatePayrollApprover Boolean @default(true)
+  storageUsedMb                  Float   @default(0)
+  storageQuotaMb                 Float   @default(1024)
+  onboardingStepCompleted        Int     @default(1)
+  activeStudentSnapshotCount     Int     @default(0)
+  monthlyPlanInr                 Int     @default(500)
+  planTierLabel                  String
+  renewalDate                    String
 }
 
 model UploadedFile {
-  id                 String   @id @default(cuid())
+  id                 String @id
   organisationId     String
   branchId           String?
   sectionId          String?
-  kind               String   // note | pdf | photo
+  kind               String // note | pdf | photo
   fileName           String
   mimeType           String
   sizeBytes          Int
-  storagePath        String
+  contentBase64      String
   uploadedByPersonId String
-  createdAt          DateTime @default(now())
+  createdAt          String
 
   @@index([organisationId, sectionId])
 }
 
 model PushDeviceToken {
-  id        String   @id @default(cuid())
+  id        String @id @default(cuid())
   personId  String
-  token     String   @unique
+  token     String @unique
   platform  String
-  updatedAt DateTime @updatedAt
+  updatedAt String
 
-  person    Person   @relation(fields: [personId], references: [id])
+  person    Person @relation(fields: [personId], references: [id], onDelete: Cascade)
 }
 
 model AccountDeletionRequest {
-  id             String   @id @default(cuid())
+  id             String @id
   organisationId String
   personId       String
   reason         String
-  status         String   @default("requested")
-  requestedAt    DateTime @default(now())
+  status         String @default("requested")
+  requestedAt    String
 
   @@index([organisationId, personId])
 }
 
 model AuditEvent {
-  id             String       @id @default(cuid())
+  id             String       @id
   organisationId String
   branchId       String?
   actorPersonId  String
@@ -472,17 +810,10 @@ model AuditEvent {
   entityId       String
   summary        String
   reason         String?
-  occurredAt     DateTime     @default(now())
+  occurredAt     String
   idempotencyKey String       @unique
 
-  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 
   @@index([organisationId, occurredAt])
-}
-
-// Durable JSONB snapshot mirror used by PrismaPostgresStore for atomic persistence across all school modules
-model SchoolStateSnapshot {
-  key       String   @id
-  payload   Json
-  updatedAt DateTime @updatedAt
 }

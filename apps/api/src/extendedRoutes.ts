@@ -186,7 +186,7 @@ export async function handleExtendedModuleRoute(args: {
       personId: actor.personId,
       action: body.action,
     });
-    store.updateExtended(nextExt);
+    await store.updateExtended(nextExt);
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -204,7 +204,7 @@ export async function handleExtendedModuleRoute(args: {
       teacherFeedback: actor.activeContext === 'staff' ? body.teacherFeedback : undefined,
       now,
     });
-    store.updateExtended(res.ext);
+    await store.updateExtended(res.ext);
     return { handled: true, status: 200, payload: { record: res.record } };
   }
 
@@ -226,7 +226,7 @@ export async function handleExtendedModuleRoute(args: {
       date,
     );
     const nextExt = requestPhotoRemoval(ext, { albumId, personId: actor.personId });
-    store.updateExtended(nextExt);
+    await store.updateExtended(nextExt);
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -346,7 +346,7 @@ export async function handleExtendedModuleRoute(args: {
     const chapterId = decodeURIComponent(sylMatch[1]!);
     const body = SyllabusPatchBody.parse(await readBody());
     const nextExt = updateSyllabusChapter(ext, { chapterId, ...body, now });
-    store.updateExtended(nextExt);
+    await store.updateExtended(nextExt);
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -369,7 +369,7 @@ export async function handleExtendedModuleRoute(args: {
       uploadedByPersonId: actor.personId,
       now,
     });
-    store.updateExtended(res.ext);
+    await store.updateExtended(res.ext);
     return { handled: true, status: 200, payload: { resource: res.resource } };
   }
 
@@ -386,7 +386,7 @@ export async function handleExtendedModuleRoute(args: {
       authorPersonId: actor.personId,
       now,
     });
-    store.updateExtended(res.ext);
+    await store.updateExtended(res.ext);
     return { handled: true, status: 200, payload: { remark: res.remark } };
   }
 
@@ -406,7 +406,7 @@ export async function handleExtendedModuleRoute(args: {
       ...body,
       requiredItems: [],
     });
-    store.updateExtended(nextExt);
+    await store.updateExtended(nextExt);
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -435,7 +435,7 @@ export async function handleExtendedModuleRoute(args: {
       actorPersonId: actor.personId,
       now,
     });
-    store.updateExtended(nextExt);
+    await store.updateExtended(nextExt);
     return { handled: true, status: 200, payload: { payrollClose: nextExt.payrollClose } };
   }
 
@@ -464,7 +464,7 @@ export async function handleExtendedModuleRoute(args: {
       recipients,
       now,
     });
-    store.updateExtended(res.ext);
+    await store.updateExtended(res.ext);
     return {
       handled: true,
       status: 200,
@@ -484,7 +484,7 @@ export async function handleExtendedModuleRoute(args: {
     }
     const body = SettingsPatchBody.parse(await readBody());
     const nextExt = updateSchoolSettings(ext, body);
-    store.updateExtended(nextExt);
+    await store.updateExtended(nextExt);
     return { handled: true, status: 200, payload: { settings: nextExt.settings } };
   }
 

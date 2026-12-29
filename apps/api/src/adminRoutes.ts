@@ -340,7 +340,7 @@ export async function handlePartDRoute(args: {
       });
     }
 
-    store.updateDataset({
+    await store.updateDataset({
       ...ds,
       people: nextPeople,
       roleGrants: nextRoleGrants,
@@ -373,7 +373,7 @@ export async function handlePartDRoute(args: {
         },
       ],
     });
-    store.updateAuth({ ...auth, credentials: nextCreds });
+    await store.updateAuth({ ...auth, credentials: nextCreds });
 
     return {
       handled: true,
@@ -419,7 +419,7 @@ export async function handlePartDRoute(args: {
         status: body.active === false ? ('withdrawn' as const) : body.active === true ? ('active' as const) : e.status,
       };
     });
-    store.updateDataset({ ...ds, students: nextStudents, enrolments: nextEnrolments });
+    await store.updateDataset({ ...ds, students: nextStudents, enrolments: nextEnrolments });
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -477,13 +477,13 @@ export async function handlePartDRoute(args: {
       linkedAt: now,
     };
 
-    store.updateDataset({
+    await store.updateDataset({
       ...ds,
       people: nextPeople,
       roleGrants: nextGrants,
       guardianLinks: [...ds.guardianLinks, link],
     });
-    store.updateAuth({ ...auth, credentials: nextCreds });
+    await store.updateAuth({ ...auth, credentials: nextCreds });
     return { handled: true, status: 200, payload: { link } };
   }
 
@@ -495,7 +495,7 @@ export async function handlePartDRoute(args: {
     const personId = `person_stf_${crypto.randomBytes(4).toString('hex')}`;
     const branchId = body.branchId ?? actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur;
 
-    store.updateDataset({
+    await store.updateDataset({
       ...ds,
       people: [
         ...ds.people,
@@ -521,7 +521,7 @@ export async function handlePartDRoute(args: {
         },
       ],
     });
-    store.updateAuth({
+    await store.updateAuth({
       ...auth,
       credentials: [
         ...auth.credentials,
@@ -535,7 +535,7 @@ export async function handlePartDRoute(args: {
         },
       ],
     });
-    store.updateExtended({
+    await store.updateExtended({
       ...ext,
       staffDirectory: [
         ...ext.staffDirectory,
@@ -564,7 +564,7 @@ export async function handlePartDRoute(args: {
     assertOfficeOrLeader(actor);
     const personId = decodeURIComponent(editStaffMatch[1]!);
     const body = EditStaffBody.parse(await readBody());
-    store.updateDataset({
+    await store.updateDataset({
       ...ds,
       people: ds.people.map((p) =>
         p.id === personId
@@ -626,7 +626,7 @@ export async function handlePartDRoute(args: {
         active: true,
       });
     }
-    store.updateDataset({
+    await store.updateDataset({
       ...ds,
       grades: nextGrades,
       sections: [...ds.sections, section],
@@ -658,7 +658,7 @@ export async function handlePartDRoute(args: {
       startDate: date,
       active: true,
     });
-    store.updateDataset({ ...ds, teachingAssignments: nextAssignments });
+    await store.updateDataset({ ...ds, teachingAssignments: nextAssignments });
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -679,7 +679,7 @@ export async function handlePartDRoute(args: {
       includedInNextExam: false,
       updatedAt: now,
     };
-    store.updateExtended({
+    await store.updateExtended({
       ...ext,
       syllabusChapters: [...ext.syllabusChapters, chapter],
     });
@@ -817,7 +817,7 @@ export async function handlePartDRoute(args: {
       }
     }
 
-    store.updateDataset({
+    await store.updateDataset({
       ...ds,
       students: nextStudents,
       enrolments: nextEnrolments,
@@ -825,7 +825,7 @@ export async function handlePartDRoute(args: {
       roleGrants: nextGrants,
       guardianLinks: nextLinks,
     });
-    store.updateAuth({ ...auth, credentials: nextCreds });
+    await store.updateAuth({ ...auth, credentials: nextCreds });
 
     return {
       handled: true,
@@ -941,7 +941,7 @@ export async function handlePartDRoute(args: {
       isBreak: body.isBreak,
       needsCover: false,
     });
-    store.updateModules({ ...mod, timetable: [...mod.timetable, period] });
+    await store.updateModules({ ...mod, timetable: [...mod.timetable, period] });
     return { handled: true, status: 200, payload: { period } };
   }
 
@@ -949,7 +949,7 @@ export async function handlePartDRoute(args: {
   if (method === 'DELETE' && delPeriodMatch) {
     assertOfficeOrLeader(actor);
     const periodId = decodeURIComponent(delPeriodMatch[1]!);
-    store.updateModules({
+    await store.updateModules({
       ...mod,
       timetable: mod.timetable.filter((p) => p.id !== periodId),
     });
@@ -975,7 +975,7 @@ export async function handlePartDRoute(args: {
       maxMarks: body.maxMarks,
       examDate: body.examDate,
     });
-    store.updateModules({ ...mod, examSheets: [sheet, ...mod.examSheets] });
+    await store.updateModules({ ...mod, examSheets: [sheet, ...mod.examSheets] });
     return { handled: true, status: 200, payload: { examSheet: sheet } };
   }
 
@@ -1013,7 +1013,7 @@ export async function handlePartDRoute(args: {
       });
     });
 
-    store.updateModules({ ...mod, feeLedger: [...created, ...mod.feeLedger] });
+    await store.updateModules({ ...mod, feeLedger: [...created, ...mod.feeLedger] });
     return { handled: true, status: 200, payload: { createdCount: created.length, items: created } };
   }
 
@@ -1041,7 +1041,7 @@ export async function handlePartDRoute(args: {
         ? `${(byteSize / (1024 * 1024)).toFixed(1)} MB`
         : `${Math.max(1, Math.round(byteSize / 1024))} KB`;
 
-    const uploaded = store.addUploadedFile({
+    const uploaded = await store.addUploadedFile({
       organisationId: actor.organisationId,
       branchId: section.branchId,
       sectionId: section.id,
@@ -1055,7 +1055,7 @@ export async function handlePartDRoute(args: {
     });
 
     if (body.kind === 'photo') {
-      store.updateExtended({
+      await store.updateExtended({
         ...ext,
         photoAlbums: [
           {
@@ -1087,7 +1087,7 @@ export async function handlePartDRoute(args: {
         uploadedByPersonId: actor.personId,
         now,
       });
-      store.updateExtended(res.ext);
+      await store.updateExtended(res.ext);
     }
 
     return {

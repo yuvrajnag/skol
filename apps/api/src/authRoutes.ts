@@ -160,7 +160,7 @@ export async function handlePublicAuthRoute(args: {
     if (!verifyPassword(body.password, cred.passwordHash)) {
       const nextCreds = [...auth.credentials];
       nextCreds[credIdx] = recordFailedAttempt(cred, now);
-      store.updateAuth({ ...auth, credentials: nextCreds });
+      await store.updateAuth({ ...auth, credentials: nextCreds });
       return {
         handled: true,
         status: 401,
@@ -179,7 +179,7 @@ export async function handlePublicAuthRoute(args: {
       deviceId: body.deviceId,
       nowIso: now,
     });
-    store.updateAuth(issued.auth);
+    await store.updateAuth(issued.auth);
     const profile = buildSessionProfile(ds, issued.auth, issued.session);
     return {
       handled: true,
@@ -232,7 +232,7 @@ export async function handlePublicAuthRoute(args: {
       attempts: 0,
       expiresAt,
     };
-    store.updateAuth({
+    await store.updateAuth({
       ...auth,
       otpChallenges: [challenge, ...auth.otpChallenges.slice(0, 50)],
     });
@@ -284,7 +284,7 @@ export async function handlePublicAuthRoute(args: {
     if (!challenge || challenge.codeHash !== sha256Hex(body.otp.trim())) {
       const nextCreds = [...auth.credentials];
       nextCreds[credIdx] = recordFailedAttempt(cred, now);
-      store.updateAuth({ ...auth, credentials: nextCreds });
+      await store.updateAuth({ ...auth, credentials: nextCreds });
       return {
         handled: true,
         status: 401,
@@ -342,7 +342,7 @@ export async function handlePublicAuthRoute(args: {
       deviceId: body.deviceId,
       nowIso: now,
     });
-    store.updateAuth(issued.auth);
+    await store.updateAuth(issued.auth);
     const profile = buildSessionProfile(ds, issued.auth, issued.session);
     return {
       handled: true,
@@ -395,7 +395,7 @@ export async function handlePublicAuthRoute(args: {
     if (!verifyPassword(body.password, cred.passwordHash)) {
       const nextCreds = [...auth.credentials];
       nextCreds[credIdx] = recordFailedAttempt(cred, now);
-      store.updateAuth({ ...auth, credentials: nextCreds });
+      await store.updateAuth({ ...auth, credentials: nextCreds });
       return {
         handled: true,
         status: 401,
@@ -420,7 +420,7 @@ export async function handlePublicAuthRoute(args: {
         attempts: 0,
         expiresAt,
       };
-      store.updateAuth({
+      await store.updateAuth({
         ...auth,
         credentials: nextCreds,
         otpChallenges: [challenge, ...auth.otpChallenges.slice(0, 50)],
@@ -445,7 +445,7 @@ export async function handlePublicAuthRoute(args: {
       deviceId: body.deviceId,
       nowIso: now,
     });
-    store.updateAuth(issued.auth);
+    await store.updateAuth(issued.auth);
     const profile = buildSessionProfile(ds, issued.auth, issued.session);
     return {
       handled: true,
@@ -513,7 +513,7 @@ export async function handlePublicAuthRoute(args: {
       deviceId: body.deviceId,
       nowIso: now,
     });
-    store.updateAuth(issued.auth);
+    await store.updateAuth(issued.auth);
     const profile = buildSessionProfile(ds, issued.auth, issued.session);
     return {
       handled: true,
@@ -571,7 +571,7 @@ export async function handlePublicAuthRoute(args: {
         },
       ],
     };
-    store.updateDataset(nextDataset);
+    await store.updateDataset(nextDataset);
 
     const nextInvites = [...auth.staffInvitations];
     nextInvites[invIdx] = { ...inv, acceptedAt: now };
@@ -598,7 +598,7 @@ export async function handlePublicAuthRoute(args: {
       deviceId: body.deviceId,
       nowIso: now,
     });
-    store.updateAuth(issued.auth);
+    await store.updateAuth(issued.auth);
     const profile = buildSessionProfile(nextDataset, issued.auth, issued.session);
     return {
       handled: true,
@@ -646,7 +646,7 @@ export async function handlePublicAuthRoute(args: {
       deviceId: body.deviceId,
       nowIso: now,
     });
-    store.updateAuth(issued.auth);
+    await store.updateAuth(issued.auth);
     const profile = buildSessionProfile(ds, issued.auth, issued.session);
     return {
       handled: true,
@@ -703,7 +703,7 @@ export async function handleAuthenticatedAuthRoute(args: {
       failedAttempts: 0,
       lockedUntil: undefined,
     };
-    store.updateAuth({ ...auth, credentials: nextCreds });
+    await store.updateAuth({ ...auth, credentials: nextCreds });
     return { handled: true, status: 200, payload: { ok: true, mustChangePassword: false } };
   }
 
@@ -711,7 +711,7 @@ export async function handleAuthenticatedAuthRoute(args: {
     const nextSessions = auth.sessions.map((s) =>
       s.id === sessionId ? { ...s, revokedAt: now } : s,
     );
-    store.updateAuth({ ...auth, sessions: nextSessions });
+    await store.updateAuth({ ...auth, sessions: nextSessions });
     return { handled: true, status: 200, payload: { ok: true } };
   }
 
@@ -724,7 +724,7 @@ export async function handleAuthenticatedAuthRoute(args: {
       }
       return s;
     });
-    store.updateAuth({ ...auth, sessions: nextSessions });
+    await store.updateAuth({ ...auth, sessions: nextSessions });
     return { handled: true, status: 200, payload: { ok: true, revokedCount } };
   }
 
@@ -750,7 +750,7 @@ export async function handleAuthenticatedAuthRoute(args: {
       invitedByPersonId: actor.personId,
       createdAt: now,
     };
-    store.updateAuth({
+    await store.updateAuth({
       ...auth,
       staffInvitations: [invitation, ...auth.staffInvitations],
     });
@@ -792,7 +792,7 @@ export async function handleAuthenticatedAuthRoute(args: {
         trustedDeviceIds: [],
       });
     }
-    store.updateAuth({ ...auth, credentials: nextCreds });
+    await store.updateAuth({ ...auth, credentials: nextCreds });
     return {
       handled: true,
       status: 200,
@@ -808,7 +808,7 @@ export async function handleAuthenticatedAuthRoute(args: {
   // Account deletion request (Play Store & DPDP requirement)
   if (method === 'POST' && pathname === '/auth/deletion-request') {
     const body = DeletionRequestBody.parse(await readBody());
-    const reqRecord = store.addDeletionRequest({
+    const reqRecord = await store.addDeletionRequest({
       personId: actor.personId,
       organisationId: actor.organisationId,
       reason: body.reason,
@@ -820,7 +820,7 @@ export async function handleAuthenticatedAuthRoute(args: {
   // Register Expo/FCM push token (development build ready)
   if (method === 'POST' && pathname === '/auth/push-token') {
     const body = PushTokenBody.parse(await readBody());
-    store.savePushToken({
+    await store.savePushToken({
       personId: actor.personId,
       token: body.token,
       platform: body.platform,

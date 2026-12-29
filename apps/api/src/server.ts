@@ -41,6 +41,7 @@ import { handleAuthenticatedAuthRoute, handlePublicAuthRoute } from './authRoute
 import { handlePartDRoute } from './adminRoutes';
 import { handleExtendedModuleRoute } from './extendedRoutes';
 import { handleSchoolModuleRoute } from './moduleRoutes';
+import { PersistenceError } from './prismaStore';
 import { JsonFileStore } from './store';
 
 export interface DemoPersona {
@@ -217,7 +218,9 @@ export function createApiServer(options: ApiServerOptions): {
   let timer: NodeJS.Timeout | null = null;
   if (options.enableNoticeTimer !== false) {
     timer = setInterval(() => {
-      store.dispatchNotices(nowFn(), false);
+      void store.dispatchNotices(nowFn(), false).catch((err) => {
+        console.error('[SchoolChapter API] Background notice dispatch write failed:', err);
+      });
     }, 15_000);
     timer.unref();
   }
@@ -235,7 +238,7 @@ export function createApiServer(options: ApiServerOptions): {
       const method = req.method ?? 'GET';
 
       // Opportunistically dispatch any due 5-min notices before serving reads.
-      store.dispatchNotices(nowFn(), false);
+      await store.dispatchNotices(nowFn(), false);
 
       // SECURITY: Always reject legacy trusted x-actor-* headers on every request!
       if (hasRejectedActorHeaders(req)) {
@@ -321,7 +324,7 @@ export function createApiServer(options: ApiServerOptions): {
       if (method === 'POST' && pathname === '/dev/reset') {
         const raw = await readJsonBody(req);
         const body = ResetBodySchema.parse(raw);
-        const nextState = store.reset(body);
+        const nextState = await store.reset(body);
         sendJson(res, 200, {
           ok: true,
           demoDate: nextState.demoDate,
@@ -331,7 +334,7 @@ export function createApiServer(options: ApiServerOptions): {
       }
 
       if (method === 'POST' && pathname === '/dev/dispatch-notices') {
-        const result = store.dispatchNotices(nowFn(), true);
+        const result = await store.dispatchNotices(nowFn(), true);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
@@ -339,7 +342,7 @@ export function createApiServer(options: ApiServerOptions): {
       if (method === 'POST' && pathname === '/dev/demo-date') {
         const raw = await readJsonBody(req);
         const { demoDate } = z.object({ demoDate: SchoolDateSchema }).parse(raw);
-        const nextState = store.setDemoDate(demoDate);
+        const nextState = await store.setDemoDate(demoDate);
         sendJson(res, 200, { ok: true, demoDate: nextState.demoDate });
         return;
       }
@@ -463,7 +466,7 @@ export function createApiServer(options: ApiServerOptions): {
           offline: false,
           expectedVersion: body.expectedVersion,
         });
-        store.updateDataset(result.dataset);
+        await store.updateDataset(result.dataset);
         sendJson(res, 200, {
           register: result.register,
           createdNoticesCount: result.createdNotices.length,
@@ -484,7 +487,7 @@ export function createApiServer(options: ApiServerOptions): {
           idempotencyKey: body.idempotencyKey,
           now: nowFn(),
         });
-        store.updateDataset(result.dataset);
+        await store.updateDataset(result.dataset);
         sendJson(res, 200, {
           entry: result.entry,
           revision: result.revision,
@@ -560,7 +563,7 @@ export function createApiServer(options: ApiServerOptions): {
           idempotencyKey: body.idempotencyKey,
           now: nowFn(),
         });
-        store.updateDataset(result.dataset);
+        await store.updateDataset(result.dataset);
         sendJson(res, 200, {
           acknowledgement: result.acknowledgement,
           wasDuplicate: result.wasDuplicate,
@@ -665,7 +668,7 @@ export function createApiServer(options: ApiServerOptions): {
           idempotencyKey: body.idempotencyKey,
           now: nowFn(),
         });
-        store.updateDataset(result.dataset);
+        await store.updateDataset(result.dataset);
         sendJson(res, 200, { followUp: result.followUp });
         return;
       }
@@ -824,6 +827,13 @@ export function createApiServer(options: ApiServerOptions): {
       }
       if (err instanceof ConflictError) {
         sendJson(res, 409, { error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof PersistenceError) {
+        sendJson(res, 500, {
+          error: 'Could not save changes to database. Please try again.',
+          code: 'PERSISTENCE_FAILED',
+        });
         return;
       }
       if (err instanceof z.ZodError) {

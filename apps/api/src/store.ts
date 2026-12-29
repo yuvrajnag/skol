@@ -14,7 +14,7 @@ import {
   dispatchDueNotices,
 } from '@schoolchapter/domain';
 import { AuthStoreState, createInitialAuthState } from './auth';
-import type { PrismaPostgresAdapter } from './prismaStore';
+import { PersistenceError, type PrismaPostgresAdapter } from './prismaStore';
 
 export interface UploadedFileRecord {
   id: string;
@@ -75,14 +75,14 @@ export class JsonFileStore {
     this.state = this.loadOrSeed();
   }
 
-  /** Hydrates from PostgreSQL when PrismaPostgresAdapter is attached. */
+  /** Hydrates from real relational PostgreSQL tables when PrismaPostgresAdapter is attached. */
   async hydrateFromPostgres(): Promise<void> {
     if (!this.pgAdapter) return;
-    const snap = await this.pgAdapter.loadSnapshot();
-    if (snap && snap.dataset && snap.modules && snap.extended && snap.auth) {
-      this.state = snap;
+    const loaded = await this.pgAdapter.loadAll();
+    if (loaded && loaded.dataset && loaded.modules && loaded.extended && loaded.auth) {
+      this.state = loaded;
     } else {
-      await this.pgAdapter.saveSnapshot(this.state);
+      await this.pgAdapter.saveAll(this.state);
     }
   }
 
@@ -128,21 +128,51 @@ export class JsonFileStore {
       }
     }
     const fresh = this.createFreshState(DEFAULT_DEMO_DATE, false);
-    this.persist(fresh);
+    if (this.filePath) {
+      const dir = path.dirname(this.filePath);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(this.filePath, JSON.stringify(fresh, null, 2), 'utf8');
+    }
     return fresh;
   }
 
-  private persist(next: PersistedApiState): void {
-    this.state = next;
+  /**
+   * Awaited transactional persistence: writes to PostgreSQL (or local file) FIRST,
+   * and ONLY updates in-memory state after the durable write succeeds!
+   * Any write failure throws `PersistenceError` so the API returns HTTP 500.
+   */
+  private async persist(next: PersistedApiState): Promise<void> {
     if (this.pgAdapter) {
-      void this.pgAdapter.saveSnapshot(next).catch((err) => {
-        console.error('[SchoolChapter API] PostgreSQL snapshot write failed:', err);
-      });
+      try {
+        await this.pgAdapter.saveAll(next);
+      } catch (err) {
+        if (err instanceof PersistenceError) throw err;
+        throw new PersistenceError(
+          err instanceof Error ? err.message : 'Database persistence failed',
+          err,
+        );
+      }
     }
-    if (!this.filePath) return;
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(this.filePath, JSON.stringify(next, null, 2), 'utf8');
+    if (this.filePath) {
+      try {
+        const dir = path.dirname(this.filePath);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(this.filePath, JSON.stringify(next, null, 2), 'utf8');
+      } catch (err) {
+        throw new PersistenceError(
+          err instanceof Error ? err.message : 'Local file write failed',
+          err,
+        );
+      }
+    }
+    this.state = next;
+  }
+
+  /** Atomic multi-section state update inside a single transaction. */
+  async commitPatch(patch: Partial<PersistedApiState>): Promise<PersistedApiState> {
+    const next: PersistedApiState = { ...this.state, ...patch };
+    await this.persist(next);
+    return this.state;
   }
 
   getState(): PersistedApiState {
@@ -173,21 +203,21 @@ export class JsonFileStore {
     return this.state.uploadedFiles;
   }
 
-  addUploadedFile(file: Omit<UploadedFileRecord, 'id'>): UploadedFileRecord {
+  async addUploadedFile(file: Omit<UploadedFileRecord, 'id'>): Promise<UploadedFileRecord> {
     const rec: UploadedFileRecord = {
       ...file,
       id: `file_${crypto.randomBytes(6).toString('hex')}`,
     };
-    this.persist({ ...this.state, uploadedFiles: [rec, ...this.state.uploadedFiles] });
+    await this.persist({ ...this.state, uploadedFiles: [rec, ...this.state.uploadedFiles] });
     return rec;
   }
 
-  addDeletionRequest(input: {
+  async addDeletionRequest(input: {
     organisationId: string;
     personId: string;
     reason: string;
     requestedAt: string;
-  }): DeletionRequestRecord {
+  }): Promise<DeletionRequestRecord> {
     const rec: DeletionRequestRecord = {
       id: `del_${crypto.randomBytes(5).toString('hex')}`,
       organisationId: input.organisationId,
@@ -196,63 +226,63 @@ export class JsonFileStore {
       status: 'requested',
       requestedAt: input.requestedAt,
     };
-    this.persist({
+    await this.persist({
       ...this.state,
       deletionRequests: [rec, ...this.state.deletionRequests],
     });
     return rec;
   }
 
-  savePushToken(record: PushTokenRecord): void {
+  async savePushToken(record: PushTokenRecord): Promise<void> {
     const filtered = this.state.pushTokens.filter((t) => t.token !== record.token);
-    this.persist({ ...this.state, pushTokens: [record, ...filtered] });
+    await this.persist({ ...this.state, pushTokens: [record, ...filtered] });
   }
 
-  updateDataset(dataset: SchoolDataset): void {
-    this.persist({ ...this.state, dataset });
+  async updateDataset(dataset: SchoolDataset): Promise<void> {
+    await this.persist({ ...this.state, dataset });
   }
 
-  updateModules(modules: SchoolModulesData): void {
-    this.persist({ ...this.state, modules });
+  async updateModules(modules: SchoolModulesData): Promise<void> {
+    await this.persist({ ...this.state, modules });
   }
 
-  updateExtended(extended: ExtendedModulesData): void {
-    this.persist({ ...this.state, extended });
+  async updateExtended(extended: ExtendedModulesData): Promise<void> {
+    await this.persist({ ...this.state, extended });
   }
 
-  updateAuth(auth: AuthStoreState): void {
-    this.persist({ ...this.state, auth });
+  async updateAuth(auth: AuthStoreState): Promise<void> {
+    await this.persist({ ...this.state, auth });
   }
 
-  setDemoDate(demoDate: SchoolDate): PersistedApiState {
+  async setDemoDate(demoDate: SchoolDate): Promise<PersistedApiState> {
     const fresh = this.createFreshState(demoDate, this.state.includeFortyStudentSection);
-    // Preserve active sessions across demo date switches in dev
     fresh.auth.sessions = this.state.auth.sessions;
-    this.persist(fresh);
+    await this.persist(fresh);
     return this.state;
   }
 
-  reset(options?: {
+  async reset(options?: {
     demoDate?: SchoolDate;
     includeFortyStudentSection?: boolean;
-  }): PersistedApiState {
+  }): Promise<PersistedApiState> {
     const demoDate = options?.demoDate ?? this.state.demoDate ?? DEFAULT_DEMO_DATE;
-    // Keep the 40-student test class strictly opt-in; normal demo resets return to 22 students.
     const includeForty = options?.includeFortyStudentSection === true;
     const fresh = this.createFreshState(demoDate, includeForty);
-    // Preserve active sessions across dev resets so signed-in dev browsers don't unexpectedly drop
     fresh.auth.sessions = this.state.auth.sessions;
-    this.persist(fresh);
+    await this.persist(fresh);
     return this.state;
   }
 
-  dispatchNotices(nowIso: string, forceImmediate = false): {
+  async dispatchNotices(
+    nowIso: string,
+    forceImmediate = false,
+  ): Promise<{
     sentCount: number;
     suppressedCount: number;
-  } {
+  }> {
     const result = dispatchDueNotices(this.state.dataset, nowIso, { forceImmediate });
     if (result.sentNotices.length > 0 || result.suppressedNotices.length > 0) {
-      this.updateDataset(result.dataset);
+      await this.updateDataset(result.dataset);
     }
     return {
       sentCount: result.sentNotices.length,
