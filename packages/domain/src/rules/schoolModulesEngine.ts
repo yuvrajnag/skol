@@ -232,11 +232,106 @@ export function upsertExamMark(
   return { modules: { ...modules, examMarks: nextMarks }, entry };
 }
 
-/** Principal or Owner approves and publishes submitted exam marks so families can see them. */
+export interface MissingMarkStudent {
+  studentId: string;
+  fullName: string;
+  rollNumber?: string;
+}
+
+export class IncompleteMarkSheetError extends Error {
+  readonly code = 'INCOMPLETE_MARK_SHEET' as const;
+  readonly missingStudents: MissingMarkStudent[];
+
+  constructor(missingStudents: MissingMarkStudent[]) {
+    const names = missingStudents.map((s) => s.fullName).join(', ');
+    super(`Cannot publish until every student has a mark or is marked absent. Missing: ${names}`);
+    this.name = 'IncompleteMarkSheetError';
+    this.missingStudents = missingStudents;
+  }
+}
+
+export interface MarkSheetCompleteness {
+  enrolledCount: number;
+  enteredCount: number;
+  pendingCount: number;
+  publishedCount: number;
+  missingStudents: MissingMarkStudent[];
+  isComplete: boolean;
+}
+
+export function evaluateMarkSheetCompleteness(
+  modules: SchoolModulesData,
+  input: {
+    sectionId: string;
+    examName: string;
+    subject: string;
+    enrolledStudents: readonly MissingMarkStudent[];
+  },
+): MarkSheetCompleteness {
+  const sheetMarks = modules.examMarks.filter(
+    (m) =>
+      m.sectionId === input.sectionId &&
+      m.examName === input.examName &&
+      m.subject === input.subject,
+  );
+  const byStudent = new Map(sheetMarks.map((m) => [m.studentId, m]));
+
+  const missingStudents: MissingMarkStudent[] = [];
+  let enteredCount = 0;
+  let pendingCount = 0;
+  let publishedCount = 0;
+
+  for (const student of input.enrolledStudents) {
+    const entry = byStudent.get(student.studentId);
+    const hasValidOutcome =
+      entry !== undefined &&
+      (entry.status === 'submitted' || entry.status === 'published') &&
+      (entry.outcome === 'absent' ||
+        entry.outcome === 'exempt' ||
+        (entry.outcome === 'scored' && entry.marksObtained !== undefined));
+
+    if (!hasValidOutcome) {
+      missingStudents.push(student);
+    } else {
+      enteredCount += 1;
+      if (entry.status === 'submitted') pendingCount += 1;
+      if (entry.status === 'published') publishedCount += 1;
+    }
+  }
+
+  return {
+    enrolledCount: input.enrolledStudents.length,
+    enteredCount,
+    pendingCount,
+    publishedCount,
+    missingStudents,
+    isComplete: input.enrolledStudents.length > 0 && missingStudents.length === 0,
+  };
+}
+
+/**
+ * Principal or Owner approves and publishes submitted exam marks so families can see them.
+ * Blocks publishing unless EVERY enrolled student in the section has a submitted/published mark or absent/exempt outcome.
+ */
 export function publishExamMarksForSection(
   modules: SchoolModulesData,
-  input: { sectionId: string; examName: string; subject: string; now: IsoTimestamp },
+  input: {
+    sectionId: string;
+    examName: string;
+    subject: string;
+    enrolledStudents: readonly MissingMarkStudent[];
+    now: IsoTimestamp;
+  },
 ): { modules: SchoolModulesData; publishedCount: number } {
+  if (input.enrolledStudents.length === 0) {
+    throw new Error('Cannot publish marks for a class with no active students.');
+  }
+
+  const check = evaluateMarkSheetCompleteness(modules, input);
+  if (!check.isComplete) {
+    throw new IncompleteMarkSheetError(check.missingStudents);
+  }
+
   let publishedCount = 0;
   const nextMarks = modules.examMarks.map((m) => {
     if (

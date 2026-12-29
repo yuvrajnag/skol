@@ -1,6 +1,8 @@
 import {
   ExamMarkEntry,
   ExamMarkEntrySchema,
+  ExamSheetDefinition,
+  ExamSheetDefinitionSchema,
   ExpenseEntry,
   ExpenseEntrySchema,
   FeeLedgerItem,
@@ -34,6 +36,7 @@ export interface SchoolModulesData {
   timetable: TimetablePeriod[];
   lessons: LessonPost[];
   homeworkCompletions: HomeworkCompletion[];
+  examSheets: ExamSheetDefinition[];
   examMarks: ExamMarkEntry[];
   feeLedger: FeeLedgerItem[];
   feeReceipts: FeeReceipt[];
@@ -225,6 +228,69 @@ export function createLakeviewModulesSeed(
       materialsForTomorrow: ['English textbook', 'Completed English homework'],
       authorPersonId: EXTRA_STAFF_IDS.personNaveen,
       publishedAt: nowMorning,
+    }),
+  ];
+
+  const examSheets: ExamSheetDefinition[] = [
+    ExamSheetDefinitionSchema.parse({
+      id: 'exam_m7a_ut1_math',
+      organisationId: orgId,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7A,
+      examName: 'Unit Test 1',
+      subject: 'Mathematics',
+      maxMarks: 20,
+      examDate: '2027-07-08',
+    }),
+    ExamSheetDefinitionSchema.parse({
+      id: 'exam_m7a_ut1_sci',
+      organisationId: orgId,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7A,
+      examName: 'Unit Test 1',
+      subject: 'Science',
+      maxMarks: 20,
+      examDate: '2027-07-09',
+    }),
+    ExamSheetDefinitionSchema.parse({
+      id: 'exam_m7a_ut1_eng',
+      organisationId: orgId,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7A,
+      examName: 'Unit Test 1',
+      subject: 'English',
+      maxMarks: 20,
+      examDate: '2027-07-10',
+    }),
+    ExamSheetDefinitionSchema.parse({
+      id: 'exam_m7a_ut2_math',
+      organisationId: orgId,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7A,
+      examName: 'Unit Test 2',
+      subject: 'Mathematics',
+      maxMarks: 25,
+      examDate: '2027-07-24',
+    }),
+    ExamSheetDefinitionSchema.parse({
+      id: 'exam_m7b_ut1_math',
+      organisationId: orgId,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7B,
+      examName: 'Unit Test 1',
+      subject: 'Mathematics',
+      maxMarks: 20,
+      examDate: '2027-07-08',
+    }),
+    ExamSheetDefinitionSchema.parse({
+      id: 'exam_m7b_ut1_sci',
+      organisationId: orgId,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7B,
+      examName: 'Unit Test 1',
+      subject: 'Science',
+      maxMarks: 20,
+      examDate: '2027-07-09',
     }),
   ];
 
@@ -529,6 +595,7 @@ export function createLakeviewModulesSeed(
     timetable,
     lessons,
     homeworkCompletions: [],
+    examSheets,
     examMarks,
     feeLedger,
     feeReceipts,

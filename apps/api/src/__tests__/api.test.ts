@@ -260,7 +260,47 @@ describe('SchoolChapter shared local API server', () => {
     expect(diyaHubBefore.publishedResults.some((r) => r.subject === 'Mathematics')).toBe(false);
     expect(diyaHubBefore.feeItems[0]?.balance).toBe(1500);
 
-    // 2. Owner publishes 7A Mathematics marks -> Diya's family immediately sees Mathematics!
+    // 2. Owner tries to publish half-entered 7A Math marks (only 2 of 6 entered) -> BLOCKED (400) with missing names!
+    const blockedPubRes = await fetch(`${baseUrl}/staff/exams/publish?date=${DEFAULT_DEMO_DATE}`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        examName: 'Unit Test 1',
+        subject: 'Mathematics',
+      }),
+    });
+    expect(blockedPubRes.status).toBe(400);
+    const blockedJson = (await blockedPubRes.json()) as {
+      code: string;
+      missingStudents: Array<{ studentId: string; fullName: string }>;
+    };
+    expect(blockedJson.code).toBe('INCOMPLETE_MARK_SHEET');
+    expect(blockedJson.missingStudents).toHaveLength(4);
+
+    // Teacher completes the remaining 4 students (3 scored + 1 absent)
+    for (const entry of [
+      { studentId: 'student_kavya', outcome: 'scored', marksObtained: 14 },
+      { studentId: 'student_pranav', outcome: 'scored', marksObtained: 17 },
+      { studentId: 'student_sana', outcome: 'scored', marksObtained: 20 },
+      { studentId: 'student_vikram', outcome: 'absent' },
+    ]) {
+      const mRes = await fetch(`${baseUrl}/teacher/marks?date=${DEFAULT_DEMO_DATE}`, {
+        method: 'POST',
+        headers: anitaHeaders,
+        body: JSON.stringify({
+          sectionId: LAKEVIEW_IDS.secMadhapur7A,
+          examName: 'Unit Test 1',
+          subject: 'Mathematics',
+          maxMarks: 20,
+          submitForApproval: true,
+          ...entry,
+        }),
+      });
+      expect(mRes.status).toBe(200);
+    }
+
+    // Now Owner publishes 7A Mathematics marks -> succeeds and Diya's family immediately sees Mathematics!
     const pubRes = await fetch(`${baseUrl}/staff/exams/publish?date=${DEFAULT_DEMO_DATE}`, {
       method: 'POST',
       headers: ownerHeaders,
@@ -272,7 +312,44 @@ describe('SchoolChapter shared local API server', () => {
     });
     expect(pubRes.status).toBe(200);
 
+    const diyaHubAfterPub = (await (
+      await fetch(`${baseUrl}/family/students/${LAKEVIEW_IDS.studentDiya}/hub?date=${DEFAULT_DEMO_DATE}`, {
+        headers: sRaoHeaders,
+      })
+    ).json()) as {
+      publishedResults: Array<{ subject: string; marksObtained?: number }>;
+    };
+    expect(
+      diyaHubAfterPub.publishedResults.find((r) => r.subject === 'Mathematics')?.marksObtained,
+    ).toBe(18);
+
+    // 2b. Staff check-in/out uses server IST timestamp (currentNow = 03:45 UTC = 09:15 IST), never client-hardcoded values
+    const punchRes = await fetch(`${baseUrl}/staff/attendance/punch?date=${DEFAULT_DEMO_DATE}`, {
+      method: 'POST',
+      headers: anitaHeaders,
+      body: JSON.stringify({ action: 'check_out' }),
+    });
+    expect(punchRes.status).toBe(200);
+    const punchJson = (await punchRes.json()) as { record: { checkOutAt: string; status: string } };
+    expect(punchJson.record.checkOutAt).toBe('09:15');
+    expect(punchJson.record.status).toBe('present');
+
+    // 2c. Reset keeps 40-student test class OUT of normal demo data by default
+    await fetch(`${baseUrl}/dev/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ includeFortyStudentSection: true }),
+    });
+    const resetRes = await fetch(`${baseUrl}/dev/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const resetJson = (await resetRes.json()) as { includeFortyStudentSection: boolean };
+    expect(resetJson.includeFortyStudentSection).toBe(false);
+
     // 3. Office collects ₹1,500 -> Diya balance becomes ₹0 and school balance becomes ₹4,500
+    // Re-run fee payment after reset so fee ledger is fresh
     const payRes = await fetch(`${baseUrl}/staff/fees/pay?date=${DEFAULT_DEMO_DATE}`, {
       method: 'POST',
       headers: rDasOfficeHeaders,
@@ -293,7 +370,6 @@ describe('SchoolChapter shared local API server', () => {
       publishedResults: Array<{ subject: string; marksObtained?: number }>;
       feeItems: Array<{ balance: number }>;
     };
-    expect(diyaHubAfter.publishedResults.find((r) => r.subject === 'Mathematics')?.marksObtained).toBe(18);
     expect(diyaHubAfter.feeItems[0]?.balance).toBe(0);
   });
 });

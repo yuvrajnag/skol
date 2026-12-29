@@ -16,6 +16,8 @@ import {
   createAnnouncement,
   createStaffLeaveRequest,
   createStudentLeave,
+  evaluateMarkSheetCompleteness,
+  formatIstTime,
   getAssignedSectionIdsForTeacher,
   getLinkedStudentIdsForGuardian,
   getOwnStudentIdForStudentActor,
@@ -90,7 +92,7 @@ const PublishMarksBody = z.object({
 
 const StaffPunchBody = z.object({
   action: z.enum(['check_in', 'check_out']),
-  timeLabel: z.string().min(4),
+  timeLabel: z.string().min(4).optional(),
 });
 
 const StaffLeaveBody = z.object({
@@ -132,6 +134,31 @@ function resolvePersonName(store: JsonFileStore, personId: string): string {
   if (personId === EXTRA_STAFF_IDS.personNaveen) return 'Naveen';
   const person = store.getDataset().people.find((p) => p.id === personId);
   return person?.fullName ?? 'Staff';
+}
+
+function getActiveEnrolledStudentsForSection(
+  store: JsonFileStore,
+  sectionId: string,
+  date: SchoolDate,
+): Array<{ studentId: string; fullName: string; rollNumber: string }> {
+  const ds = store.getDataset();
+  return ds.enrolments
+    .filter(
+      (e) =>
+        e.sectionId === sectionId &&
+        e.status === 'active' &&
+        e.startDate <= date &&
+        (!e.endDate || e.endDate >= date),
+    )
+    .sort((a, b) => a.rollNumber.localeCompare(b.rollNumber, 'en', { numeric: true }))
+    .map((e) => {
+      const student = ds.students.find((s) => s.id === e.studentId);
+      return {
+        studentId: e.studentId,
+        fullName: student?.fullName ?? 'Student',
+        rollNumber: e.rollNumber,
+      };
+    });
 }
 
 export interface ModuleRouteResult {
@@ -359,6 +386,13 @@ export async function handleSchoolModuleRoute(args: {
         authorName: resolvePersonName(store, l.authorPersonId),
       }));
 
+    const examSheets = mod.examSheets
+      .filter((s) => sectionIds.includes(s.sectionId))
+      .map((s) => ({
+        ...s,
+        sectionName: ds.sections.find((sec) => sec.id === s.sectionId)?.name ?? '',
+      }));
+
     const examMarks = mod.examMarks
       .filter((m) => sectionIds.includes(m.sectionId))
       .map((m) => ({
@@ -397,6 +431,7 @@ export async function handleSchoolModuleRoute(args: {
         date,
         timetable,
         lessons,
+        examSheets,
         examMarks,
         students,
         staffAttendance,
@@ -455,17 +490,18 @@ export async function handleSchoolModuleRoute(args: {
     return { handled: true, status: 200, payload: { entry: res.entry } };
   }
 
-  // Staff self check-in / check-out
+  // Staff self check-in / check-out (server-authoritative IST timestamp)
   if (method === 'POST' && pathname === '/staff/attendance/punch') {
     if (actor.activeContext !== 'staff') throw new AccessDeniedError();
     const body = StaffPunchBody.parse(await readBody());
+    const serverTimeLabel = formatIstTime(now);
     const res = recordStaffPunch(mod, {
       organisationId: actor.organisationId,
       branchId: actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur,
       personId: actor.personId,
       date,
       action: body.action,
-      timeLabel: body.timeLabel,
+      timeLabel: serverTimeLabel,
     });
     store.updateModules(res.modules);
     return { handled: true, status: 200, payload: { record: res.record } };
@@ -573,36 +609,59 @@ export async function handleSchoolModuleRoute(args: {
         sectionName: ds.sections.find((s) => s.id === l.sectionId)?.name ?? '',
       }));
 
-    const submittedExamGroups = Array.from(
-      new Map(
-        mod.examMarks
-          .filter((m) => inScope(m.branchId))
-          .map((m) => [
-            `${m.sectionId}::${m.examName}::${m.subject}`,
-            {
-              sectionId: m.sectionId,
-              sectionName: ds.sections.find((s) => s.id === m.sectionId)?.name ?? '',
-              branchName: ds.branches.find((b) => b.id === m.branchId)?.name ?? '',
-              examName: m.examName,
-              subject: m.subject,
-              pendingCount: mod.examMarks.filter(
-                (x) =>
-                  x.sectionId === m.sectionId &&
-                  x.examName === m.examName &&
-                  x.subject === m.subject &&
-                  x.status === 'submitted',
-              ).length,
-              publishedCount: mod.examMarks.filter(
-                (x) =>
-                  x.sectionId === m.sectionId &&
-                  x.examName === m.examName &&
-                  x.subject === m.subject &&
-                  x.status === 'published',
-              ).length,
-            },
-          ]),
-      ).values(),
-    );
+    const examGroupKeys = new Map<
+      string,
+      { sectionId: string; branchId: string; examName: string; subject: string; maxMarks: number }
+    >();
+    for (const s of mod.examSheets) {
+      if (!inScope(s.branchId)) continue;
+      examGroupKeys.set(`${s.sectionId}::${s.examName}::${s.subject}`, {
+        sectionId: s.sectionId,
+        branchId: s.branchId,
+        examName: s.examName,
+        subject: s.subject,
+        maxMarks: s.maxMarks,
+      });
+    }
+    for (const m of mod.examMarks) {
+      if (!inScope(m.branchId)) continue;
+      const key = `${m.sectionId}::${m.examName}::${m.subject}`;
+      if (!examGroupKeys.has(key)) {
+        examGroupKeys.set(key, {
+          sectionId: m.sectionId,
+          branchId: m.branchId,
+          examName: m.examName,
+          subject: m.subject,
+          maxMarks: m.maxMarks,
+        });
+      }
+    }
+
+    const submittedExamGroups = Array.from(examGroupKeys.values())
+      .map((meta) => {
+        const enrolled = getActiveEnrolledStudentsForSection(store, meta.sectionId, date);
+        const completeness = evaluateMarkSheetCompleteness(mod, {
+          sectionId: meta.sectionId,
+          examName: meta.examName,
+          subject: meta.subject,
+          enrolledStudents: enrolled,
+        });
+        return {
+          sectionId: meta.sectionId,
+          sectionName: ds.sections.find((s) => s.id === meta.sectionId)?.name ?? '',
+          branchName: ds.branches.find((b) => b.id === meta.branchId)?.name ?? '',
+          examName: meta.examName,
+          subject: meta.subject,
+          maxMarks: meta.maxMarks,
+          enrolledCount: completeness.enrolledCount,
+          enteredCount: completeness.enteredCount,
+          pendingCount: completeness.pendingCount,
+          publishedCount: completeness.publishedCount,
+          missingStudents: completeness.missingStudents.map((s) => s.fullName),
+          canPublish: completeness.isComplete && completeness.pendingCount > 0,
+        };
+      })
+      .filter((g) => g.enteredCount > 0 || g.pendingCount > 0 || g.publishedCount > 0);
 
     const staffAttendance = mod.staffAttendance
       .filter((a) => inScope(a.branchId))
@@ -730,16 +789,18 @@ export async function handleSchoolModuleRoute(args: {
     return { handled: true, status: 200, payload: { announcement: res.announcement } };
   }
 
-  // Principal/Owner approves & publishes submitted exam marks
+  // Principal/Owner approves & publishes submitted exam marks (blocked if any student is missing)
   if (method === 'POST' && pathname === '/staff/exams/publish') {
     if (actor.activeRole !== 'principal' && actor.activeRole !== 'owner') {
       throw new AccessDeniedError('Only the Principal or Owner can publish report cards.');
     }
     const body = PublishMarksBody.parse(await readBody());
+    const enrolledStudents = getActiveEnrolledStudentsForSection(store, body.sectionId, date);
     const res = publishExamMarksForSection(mod, {
       sectionId: body.sectionId,
       examName: body.examName,
       subject: body.subject,
+      enrolledStudents,
       now,
     });
     store.updateModules(res.modules);

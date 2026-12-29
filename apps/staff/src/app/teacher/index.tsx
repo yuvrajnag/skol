@@ -189,14 +189,13 @@ export default function TeacherHomeScreen() {
   };
 
   const handlePunch = async (action: 'check_in' | 'check_out') => {
-    await modApi.recordStaffPunch(actor, demoDate, {
-      action,
-      timeLabel: action === 'check_in' ? '08:25' : '16:05',
-    });
+    const res = await modApi.recordStaffPunch(actor, demoDate, { action });
+    const stamped =
+      action === 'check_in' ? res.record.checkInAt ?? '' : res.record.checkOutAt ?? '';
     setFeedback(
       action === 'check_in'
-        ? 'Checked in at 08:25.'
-        : 'Checked out at 16:05. You still count as attended today.',
+        ? `Checked in at ${stamped}.`
+        : `Checked out at ${stamped}. You still count as attended today.`,
     );
     await loadData();
   };

@@ -1,6 +1,7 @@
 import {
   ActorContext,
   ExamMarkEntry,
+  ExamSheetDefinition,
   ExpenseEntry,
   FeeLedgerItem,
   FeeReceipt,
@@ -57,6 +58,7 @@ export interface TeacherWorkspaceResponse {
     TimetablePeriod & { sectionName: string; teacherName: string; substituteName?: string }
   >;
   lessons: Array<LessonPost & { sectionName: string; authorName: string }>;
+  examSheets: Array<ExamSheetDefinition & { sectionName: string }>;
   examMarks: Array<ExamMarkEntry & { studentName: string; sectionName: string }>;
   students: Array<{
     studentId: string;
@@ -109,8 +111,13 @@ export interface StaffOperationsResponse {
     branchName: string;
     examName: string;
     subject: string;
+    maxMarks?: number;
+    enrolledCount?: number;
+    enteredCount?: number;
     pendingCount: number;
     publishedCount: number;
+    missingStudents?: string[];
+    canPublish?: boolean;
   }>;
   people: {
     staffAttendance: Array<StaffAttendance & { employeeName: string }>;
@@ -214,9 +221,9 @@ export function createModulesApi(api: SchoolChapterApiClient) {
     recordStaffPunch: (
       actor: ActorContext,
       date: SchoolDate,
-      payload: { action: 'check_in' | 'check_out'; timeLabel: string },
+      payload: { action: 'check_in' | 'check_out' },
     ) =>
-      call(`/staff/attendance/punch?date=${encodeURIComponent(date)}`, {
+      call<{ record: StaffAttendance }>(`/staff/attendance/punch?date=${encodeURIComponent(date)}`, {
         method: 'POST',
         actor,
         body: payload,

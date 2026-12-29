@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DEMO_DATE,
   EXTRA_STAFF_IDS,
+  IncompleteMarkSheetError,
   LAKEVIEW_IDS,
+  addDaysToSchoolDate,
   assignSubstituteToPeriod,
   buildPackMyBagChecklist,
   computeFeeBalance,
   createLakeviewModulesSeed,
+  createLakeviewSeedData,
   createStaffLeaveRequest,
+  formatIstTime,
+  formatShortSchoolDate,
   publishExamMarksForSection,
   publishLessonPost,
   recordFeePayment,
@@ -73,8 +78,47 @@ describe('Full SchoolChapter modules (BRIEF.md §16 A & B)', () => {
     expect(totalAfter).toBe(4500);
   });
 
-  it('keeps draft/submitted marks private until published and retains 0 as a valid score', () => {
+  it('blocks publishing half-entered marks with missing student names and publishes once every student has a mark or absent', () => {
     let mod = createLakeviewModulesSeed(DEFAULT_DEMO_DATE);
+    const ds = createLakeviewSeedData(DEFAULT_DEMO_DATE);
+    const enrolled7A = ds.enrolments
+      .filter((e) => e.sectionId === LAKEVIEW_IDS.secMadhapur7A && e.status === 'active')
+      .map((e) => ({
+        studentId: e.studentId,
+        fullName: ds.students.find((s) => s.id === e.studentId)!.fullName,
+        rollNumber: e.rollNumber,
+      }));
+
+    // Seed has only 2 of 6 marks submitted (Diya + Aarav) -> MUST block and list the 4 missing students!
+    expect(() =>
+      publishExamMarksForSection(mod, {
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        examName: 'Unit Test 1',
+        subject: 'Mathematics',
+        enrolledStudents: enrolled7A,
+        now: '2027-07-12T07:00:00.000Z',
+      }),
+    ).toThrow(IncompleteMarkSheetError);
+
+    try {
+      publishExamMarksForSection(mod, {
+        sectionId: LAKEVIEW_IDS.secMadhapur7A,
+        examName: 'Unit Test 1',
+        subject: 'Mathematics',
+        enrolledStudents: enrolled7A,
+        now: '2027-07-12T07:00:00.000Z',
+      });
+    } catch (err) {
+      expect(err).toBeInstanceOf(IncompleteMarkSheetError);
+      const missing = (err as IncompleteMarkSheetError).missingStudents.map((s) => s.studentId);
+      expect(missing).toHaveLength(4);
+      expect(missing).toContain('student_kavya');
+      expect(missing).toContain('student_pranav');
+      expect(missing).toContain('student_sana');
+      expect(missing).toContain('student_vikram');
+    }
+
+    // Enter 0 (valid score!) for Kavya, scored for Pranav & Sana, and absent for Vikram
     const zeroMark = upsertExamMark(mod, {
       organisationId: LAKEVIEW_IDS.org,
       branchId: LAKEVIEW_IDS.branchMadhapur,
@@ -93,16 +137,70 @@ describe('Full SchoolChapter modules (BRIEF.md §16 A & B)', () => {
     expect(zeroMark.entry.marksObtained).toBe(0);
     expect(zeroMark.entry.status).toBe('submitted');
 
+    mod = upsertExamMark(mod, {
+      organisationId: LAKEVIEW_IDS.org,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7A,
+      examName: 'Unit Test 1',
+      subject: 'Mathematics',
+      studentId: 'student_pranav',
+      maxMarks: 20,
+      marksObtained: 15,
+      outcome: 'scored',
+      submitForApproval: true,
+      actorPersonId: LAKEVIEW_IDS.personAnita,
+      now: '2027-07-12T06:01:00.000Z',
+    }).modules;
+
+    mod = upsertExamMark(mod, {
+      organisationId: LAKEVIEW_IDS.org,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7A,
+      examName: 'Unit Test 1',
+      subject: 'Mathematics',
+      studentId: 'student_sana',
+      maxMarks: 20,
+      marksObtained: 19,
+      outcome: 'scored',
+      submitForApproval: true,
+      actorPersonId: LAKEVIEW_IDS.personAnita,
+      now: '2027-07-12T06:02:00.000Z',
+    }).modules;
+
+    mod = upsertExamMark(mod, {
+      organisationId: LAKEVIEW_IDS.org,
+      branchId: LAKEVIEW_IDS.branchMadhapur,
+      sectionId: LAKEVIEW_IDS.secMadhapur7A,
+      examName: 'Unit Test 1',
+      subject: 'Mathematics',
+      studentId: 'student_vikram',
+      maxMarks: 20,
+      outcome: 'absent',
+      submitForApproval: true,
+      actorPersonId: LAKEVIEW_IDS.personAnita,
+      now: '2027-07-12T06:03:00.000Z',
+    }).modules;
+
+    // Now all 6 students have a mark or absent -> publishing succeeds!
     const released = publishExamMarksForSection(mod, {
       sectionId: LAKEVIEW_IDS.secMadhapur7A,
       examName: 'Unit Test 1',
       subject: 'Mathematics',
+      enrolledStudents: enrolled7A,
       now: '2027-07-12T07:00:00.000Z',
     });
-    expect(released.publishedCount).toBeGreaterThanOrEqual(2);
+    expect(released.publishedCount).toBe(6);
     expect(
       released.modules.examMarks.find((m) => m.id === 'mark_diya_math')?.status,
     ).toBe('published');
+  });
+
+  it('formats short dates, IST timestamps, and date offsets deterministically', () => {
+    expect(formatShortSchoolDate('2027-07-15', 'en')).toBe('15 Jul');
+    expect(formatShortSchoolDate('2027-07-15', 'te')).toBe('15 జూలై');
+    expect(formatIstTime('2027-07-12T03:45:00.000Z')).toBe('09:15');
+    expect(formatIstTime('2027-07-12T10:35:00.000Z')).toBe('16:05');
+    expect(addDaysToSchoolDate('2027-07-12', 1)).toBe('2027-07-13');
   });
 
   it('handles Anita check-out, paid leave approval (6->5), Naveen substitute cover, and June payroll settlement', () => {

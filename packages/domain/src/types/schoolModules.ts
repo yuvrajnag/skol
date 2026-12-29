@@ -59,6 +59,20 @@ export type HomeworkCompletion = z.infer<typeof HomeworkCompletionSchema>;
 export const MarkOutcomeSchema = z.enum(['scored', 'absent', 'exempt', 'missing']);
 export type MarkOutcome = z.infer<typeof MarkOutcomeSchema>;
 
+export const ExamSheetDefinitionSchema = z
+  .object({
+    id: z.string().min(1),
+    organisationId: z.string().min(1),
+    branchId: z.string().min(1),
+    sectionId: z.string().min(1),
+    examName: z.string().min(1),
+    subject: z.string().min(1),
+    maxMarks: z.number().positive(),
+    examDate: SchoolDateSchema,
+  })
+  .strict();
+export type ExamSheetDefinition = z.infer<typeof ExamSheetDefinitionSchema>;
+
 export const ExamMarkEntrySchema = z
   .object({
     id: z.string().min(1),

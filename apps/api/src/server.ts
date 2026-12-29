@@ -6,6 +6,7 @@ import {
   AttendanceStatusSchema,
   ConflictError,
   IdempotencyKeySchema,
+  IncompleteMarkSheetError,
   LAKEVIEW_IDS,
   RoleSchema,
   SchoolDate,
@@ -734,6 +735,14 @@ export function createApiServer(options: ApiServerOptions): {
     } catch (err) {
       if (err instanceof AccessDeniedError) {
         sendJson(res, 403, { error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof IncompleteMarkSheetError) {
+        sendJson(res, 400, {
+          error: err.message,
+          code: err.code,
+          missingStudents: err.missingStudents,
+        });
         return;
       }
       if (err instanceof ConflictError) {

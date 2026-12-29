@@ -36,6 +36,9 @@ export class JsonFileStore {
         const raw = fs.readFileSync(this.filePath, 'utf8');
         const parsed = JSON.parse(raw) as Partial<PersistedApiState>;
         if (parsed && parsed.dataset && parsed.demoDate && parsed.modules && parsed.extended) {
+          if (!parsed.modules.examSheets) {
+            parsed.modules.examSheets = createLakeviewModulesSeed(parsed.demoDate).examSheets;
+          }
           return parsed as PersistedApiState;
         }
       } catch {
@@ -112,8 +115,8 @@ export class JsonFileStore {
     includeFortyStudentSection?: boolean;
   }): PersistedApiState {
     const demoDate = options?.demoDate ?? this.state.demoDate ?? DEFAULT_DEMO_DATE;
-    const includeForty =
-      options?.includeFortyStudentSection ?? this.state.includeFortyStudentSection;
+    // Keep the 40-student test class strictly opt-in; normal demo resets return to 22 students.
+    const includeForty = options?.includeFortyStudentSection === true;
     const dataset = includeForty
       ? createFortyStudentTestSection(demoDate)
       : createLakeviewSeedData(demoDate);

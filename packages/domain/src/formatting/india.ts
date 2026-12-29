@@ -62,6 +62,46 @@ export function formatSchoolDate(date: SchoolDate, language: LanguageCode = 'en'
   return `${wd}, ${day} ${mo} ${year}`;
 }
 
+/**
+ * Formats a YYYY-MM-DD local school date concisely as "15 Jul" (EN) or "15 జూలై" (TE).
+ */
+export function formatShortSchoolDate(date: SchoolDate, language: LanguageCode = 'en'): string {
+  const parts = date.split('-').map(Number);
+  const monthIndex = (parts[1] ?? 1) - 1;
+  const day = parts[2] ?? 1;
+  if (language === 'te') {
+    const mo = TE_MONTHS[monthIndex] ?? '';
+    return `${day} ${mo}`;
+  }
+  const mo = EN_MONTHS[monthIndex] ?? '';
+  return `${day} ${mo}`;
+}
+
+/**
+ * Formats an ISO UTC timestamp as 24-hour IST ("HH:mm", Asia/Kolkata, UTC+5:30).
+ */
+export function formatIstTime(iso: IsoTimestamp): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return '09:00';
+  const istMs = ms + (5 * 60 + 30) * 60_000;
+  const d = new Date(istMs);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/**
+ * Shifts a YYYY-MM-DD school date by a signed number of days deterministically.
+ */
+export function addDaysToSchoolDate(date: SchoolDate, days: number): SchoolDate {
+  const [y, m, d] = date.split('-').map(Number);
+  const utc = new Date(Date.UTC(y ?? 2027, (m ?? 1) - 1, (d ?? 1) + days, 12, 0, 0));
+  const yy = utc.getUTCFullYear();
+  const mm = String(utc.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(utc.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
 /** Adds minutes to an ISO timestamp and returns an ISO UTC timestamp. */
 export function addMinutes(iso: IsoTimestamp, minutes: number): IsoTimestamp {
   const ms = Date.parse(iso);
