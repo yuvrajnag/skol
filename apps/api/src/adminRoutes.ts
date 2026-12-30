@@ -13,12 +13,22 @@ import {
   computeStudentDayAttendance,
   formatINR,
   formatSchoolDate,
+  getSchoolSettingsForOrg,
   previewStudentCsvImport,
+  updateSchoolSettingsForOrg,
 } from '@schoolchapter/domain';
 import { z } from 'zod';
 import { hashPassword, normalizeMobile } from './auth';
 import type { ModuleRouteResult } from './moduleRoutes';
-import { assertCanAccessSectionOrBranch } from './routePermissions';
+import {
+  assertBranchInActorScope,
+  assertCanAccessSectionOrBranch,
+  assertPersonInActorOrg,
+  assertStudentInActorOrgAndBranch,
+  getDefaultBranchIdForOrg,
+  getOrgBranchIds,
+  isInActorOrgAndBranch,
+} from './routePermissions';
 import type { JsonFileStore } from './store';
 
 const CreateStudentBody = z.object({
@@ -166,17 +176,22 @@ export async function handlePartDRoute(args: {
     assertOfficeOrLeader(actor);
     const branchScope = actor.activeRole === 'owner' ? null : actor.activeBranchId ?? null;
     const inScope = (branchId?: string) => !branchScope || !branchId || branchId === branchScope;
-    const inOrg = (orgId?: string) => !orgId || orgId === actor.organisationId;
+    const inOrg = (orgId?: string) => Boolean(orgId) && orgId === actor.organisationId;
+    const orgBranchIds = getOrgBranchIds(ds, actor.organisationId);
 
     const branches = ds.branches.filter((b) => inOrg(b.organisationId) && inScope(b.id));
     const sections = ds.sections
       .filter((s) => inOrg(s.organisationId) && inScope(s.branchId))
       .map((sec) => {
-        const ta = ds.teachingAssignments.find((t) => t.sectionId === sec.id && t.active);
-        const teacher = ta ? ds.people.find((p) => p.id === ta.personId) : undefined;
+        const ta = ds.teachingAssignments.find(
+          (t) => t.organisationId === actor.organisationId && t.sectionId === sec.id && t.active,
+        );
+        const teacher = ta
+          ? ds.people.find((p) => p.id === ta.personId && p.organisationId === actor.organisationId)
+          : undefined;
         return {
           ...sec,
-          branchName: ds.branches.find((b) => b.id === sec.branchId)?.name ?? '',
+          branchName: branches.find((b) => b.id === sec.branchId)?.name ?? '',
           teacherPersonId: ta?.personId,
           teacherName: teacher?.fullName,
         };
@@ -186,13 +201,28 @@ export async function handlePartDRoute(args: {
       .filter((st) => inOrg(st.organisationId))
       .map((st) => {
         const enr =
-          ds.enrolments.find((e) => e.studentId === st.id && e.status === 'active') ??
-          ds.enrolments.find((e) => e.studentId === st.id);
-        const sec = enr ? ds.sections.find((s) => s.id === enr.sectionId) : undefined;
+          ds.enrolments.find(
+            (e) =>
+              e.organisationId === actor.organisationId &&
+              e.studentId === st.id &&
+              e.status === 'active',
+          ) ??
+          ds.enrolments.find(
+            (e) => e.organisationId === actor.organisationId && e.studentId === st.id,
+          );
+        const sec = enr
+          ? ds.sections.find(
+              (s) => s.id === enr.sectionId && s.organisationId === actor.organisationId,
+            )
+          : undefined;
         const links = ds.guardianLinks
-          .filter((l) => l.studentId === st.id && l.active)
+          .filter(
+            (l) => l.organisationId === actor.organisationId && l.studentId === st.id && l.active,
+          )
           .map((l) => {
-            const gp = ds.people.find((p) => p.id === l.guardianPersonId);
+            const gp = ds.people.find(
+              (p) => p.id === l.guardianPersonId && p.organisationId === actor.organisationId,
+            );
             const cred = auth.credentials.find((c) => c.personId === l.guardianPersonId);
             return {
               personId: l.guardianPersonId,
@@ -220,15 +250,22 @@ export async function handlePartDRoute(args: {
     const staff = ds.roleGrants
       .filter((rg) => rg.context === 'staff' && inOrg(rg.organisationId) && inScope(rg.branchId))
       .map((rg) => {
-        const person = ds.people.find((p) => p.id === rg.personId);
+        const person = ds.people.find(
+          (p) => p.id === rg.personId && p.organisationId === actor.organisationId,
+        );
         const cred = auth.credentials.find((c) => c.personId === rg.personId);
-        const dir = ext.staffDirectory.find((d) => d.personId === rg.personId);
+        const dir = ext.staffDirectory.find(
+          (d) => d.personId === rg.personId && orgBranchIds.has(d.branchId),
+        );
         return {
           personId: rg.personId,
           fullName: person?.fullName ?? 'Staff',
           role: rg.role,
           branchId: rg.branchId,
-          branchName: ds.branches.find((b) => b.id === rg.branchId)?.name ?? 'All branches',
+          branchName:
+            ds.branches.find(
+              (b) => b.id === rg.branchId && b.organisationId === actor.organisationId,
+            )?.name ?? 'All branches',
           mobileNumber: cred?.mobileNumber ?? '',
           designation: dir?.designation ?? rg.role,
           active: Boolean(person?.active && rg.active),
@@ -237,17 +274,30 @@ export async function handlePartDRoute(args: {
 
     const subjects = Array.from(
       new Set([
-        ...mod.timetable.filter((p) => !p.isBreak).map((p) => p.subject),
-        ...ext.syllabusChapters.map((c) => c.subject),
-        ...mod.examSheets.map((e) => e.subject),
+        ...mod.timetable
+          .filter((p) => !p.isBreak && isInActorOrgAndBranch(actor, p.organisationId, p.branchId))
+          .map((p) => p.subject),
+        ...ext.syllabusChapters
+          .filter((c) => isInActorOrgAndBranch(actor, c.organisationId, c.branchId))
+          .map((c) => c.subject),
+        ...mod.examSheets
+          .filter((e) => isInActorOrgAndBranch(actor, e.organisationId, e.branchId))
+          .map((e) => e.subject),
       ]),
     );
+
+    const org = ds.organisations.find((o) => o.id === actor.organisationId);
+    const orgSettings = getSchoolSettingsForOrg(ext, actor.organisationId, {
+      organisationName: org?.displayName ?? org?.name,
+    });
+    const schoolCode =
+      actor.organisationId === LAKEVIEW_IDS.org ? auth.schoolCode : orgSettings.schoolCode;
 
     return {
       handled: true,
       status: 200,
       payload: {
-        schoolCode: auth.schoolCode,
+        schoolCode,
         branches,
         sections,
         students,
@@ -263,7 +313,17 @@ export async function handlePartDRoute(args: {
     const body = CreateStudentBody.parse(await readBody());
     const section = ds.sections.find((s) => s.id === body.sectionId);
     if (!section) return { handled: true, status: 404, payload: { error: 'Section not found' } };
-    if (ds.students.some((s) => s.admissionId === body.admissionId)) {
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      { organisationId: section.organisationId, branchId: section.branchId, sectionId: section.id },
+      date,
+    );
+    if (
+      ds.students.some(
+        (s) => s.organisationId === actor.organisationId && s.admissionId === body.admissionId,
+      )
+    ) {
       return {
         handled: true,
         status: 409,
@@ -312,7 +372,12 @@ export async function handlePartDRoute(args: {
 
     if (body.guardianName && body.guardianMobile) {
       const mobile = normalizeMobile(body.guardianMobile);
-      let gPersonId = auth.credentials.find((c) => c.mobileNumber === mobile)?.personId;
+      const orgPersonIds = new Set(
+        ds.people.filter((p) => p.organisationId === actor.organisationId).map((p) => p.id),
+      );
+      let gPersonId = auth.credentials.find(
+        (c) => c.mobileNumber === mobile && orgPersonIds.has(c.personId),
+      )?.personId;
       if (!gPersonId) {
         gPersonId = `person_g_${crypto.randomBytes(4).toString('hex')}`;
         nextPeople.push({
@@ -406,9 +471,25 @@ export async function handlePartDRoute(args: {
     const body = EditStudentBody.parse(await readBody());
     const idx = ds.students.findIndex((s) => s.id === studentId);
     if (idx < 0) return { handled: true, status: 404, payload: { error: 'Student not found' } };
+    assertStudentInActorOrgAndBranch(ds, actor, studentId);
+
+    if (body.sectionId) {
+      const targetSec = ds.sections.find((sec) => sec.id === body.sectionId);
+      if (!targetSec) return { handled: true, status: 404, payload: { error: 'Section not found' } };
+      assertCanAccessSectionOrBranch(
+        ds,
+        actor,
+        {
+          organisationId: targetSec.organisationId,
+          branchId: targetSec.branchId,
+          sectionId: targetSec.id,
+        },
+        date,
+      );
+    }
 
     const nextStudents = ds.students.map((s) =>
-      s.id === studentId
+      s.id === studentId && s.organisationId === actor.organisationId
         ? {
             ...s,
             fullName: body.fullName ?? s.fullName,
@@ -418,9 +499,11 @@ export async function handlePartDRoute(args: {
         : s,
     );
     const nextEnrolments = ds.enrolments.map((e) => {
-      if (e.studentId !== studentId) return e;
+      if (e.studentId !== studentId || e.organisationId !== actor.organisationId) return e;
       const targetSec = body.sectionId
-        ? ds.sections.find((sec) => sec.id === body.sectionId)
+        ? ds.sections.find(
+            (sec) => sec.id === body.sectionId && sec.organisationId === actor.organisationId,
+          )
         : undefined;
       return {
         ...e,
@@ -443,9 +526,15 @@ export async function handlePartDRoute(args: {
     const body = LinkParentBody.parse(await readBody());
     const student = ds.students.find((s) => s.id === studentId);
     if (!student) return { handled: true, status: 404, payload: { error: 'Student not found' } };
+    assertStudentInActorOrgAndBranch(ds, actor, studentId);
 
     const mobile = normalizeMobile(body.mobileNumber);
-    let gPersonId = auth.credentials.find((c) => c.mobileNumber === mobile)?.personId;
+    const orgPersonIds = new Set(
+      ds.people.filter((p) => p.organisationId === actor.organisationId).map((p) => p.id),
+    );
+    let gPersonId = auth.credentials.find(
+      (c) => c.mobileNumber === mobile && orgPersonIds.has(c.personId),
+    )?.personId;
     const nextPeople = [...ds.people];
     const nextGrants = [...ds.roleGrants];
     const nextCreds = [...auth.credentials];
@@ -505,7 +594,13 @@ export async function handlePartDRoute(args: {
     const body = CreateStaffBody.parse(await readBody());
     const mobile = normalizeMobile(body.mobileNumber);
     const personId = `person_stf_${crypto.randomBytes(4).toString('hex')}`;
-    const branchId = body.branchId ?? actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur;
+    if (body.branchId) {
+      assertBranchInActorScope(ds, actor, body.branchId);
+    }
+    const branchId = body.branchId ?? getDefaultBranchIdForOrg(ds, actor);
+    if (!branchId) {
+      return { handled: true, status: 400, payload: { error: 'No branch found for organisation.' } };
+    }
 
     await store.updateDataset({
       ...ds,
@@ -547,6 +642,12 @@ export async function handlePartDRoute(args: {
         },
       ],
     });
+    const orgPrefix =
+      ds.organisations
+        .find((o) => o.id === actor.organisationId)
+        ?.name.replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 3)
+        .toUpperCase() || 'STF';
     await store.updateExtended({
       ...ext,
       staffDirectory: [
@@ -555,7 +656,7 @@ export async function handlePartDRoute(args: {
           personId,
           branchId,
           fullName: body.fullName,
-          staffCode: `LV-${crypto.randomInt(100, 999)}`,
+          staffCode: `${orgPrefix}-${crypto.randomInt(100, 999)}`,
           department: body.department,
           designation: body.designation,
           employmentType: 'full_time',
@@ -576,15 +677,37 @@ export async function handlePartDRoute(args: {
     assertOfficeOrLeader(actor);
     const personId = decodeURIComponent(editStaffMatch[1]!);
     const body = EditStaffBody.parse(await readBody());
+    const targetPerson = ds.people.find((p) => p.id === personId);
+    if (!targetPerson) {
+      return { handled: true, status: 404, payload: { error: 'Staff member not found' } };
+    }
+    assertPersonInActorOrg(ds, actor, personId);
+    const targetGrant = ds.roleGrants.find(
+      (g) =>
+        g.personId === personId &&
+        g.organisationId === actor.organisationId &&
+        g.context === 'staff',
+    );
+    if (
+      actor.activeRole !== 'owner' &&
+      targetGrant?.branchId &&
+      actor.activeBranchId &&
+      targetGrant.branchId !== actor.activeBranchId
+    ) {
+      throw new AccessDeniedError('Cannot edit staff from another branch.');
+    }
+
     await store.updateDataset({
       ...ds,
       people: ds.people.map((p) =>
-        p.id === personId
+        p.id === personId && p.organisationId === actor.organisationId
           ? { ...p, fullName: body.fullName ?? p.fullName, active: body.active ?? p.active }
           : p,
       ),
       roleGrants: ds.roleGrants.map((g) =>
-        g.personId === personId && g.context === 'staff'
+        g.personId === personId &&
+        g.organisationId === actor.organisationId &&
+        g.context === 'staff'
           ? { ...g, active: body.active ?? g.active }
           : g,
       ),
@@ -596,9 +719,26 @@ export async function handlePartDRoute(args: {
   if (method === 'POST' && pathname === '/setup/sections') {
     assertOfficeOrLeader(actor);
     const body = CreateSectionBody.parse(await readBody());
-    const ay = ds.academicYears.find((y) => y.branchId === body.branchId) ?? ds.academicYears[0]!;
+    assertBranchInActorScope(ds, actor, body.branchId);
+    if (body.classTeacherPersonId) {
+      assertPersonInActorOrg(ds, actor, body.classTeacherPersonId);
+    }
+    const ay =
+      ds.academicYears.find(
+        (y) => y.organisationId === actor.organisationId && y.branchId === body.branchId,
+      ) ?? ds.academicYears.find((y) => y.organisationId === actor.organisationId);
+    if (!ay) {
+      return {
+        handled: true,
+        status: 400,
+        payload: { error: 'No academic year configured for this branch.' },
+      };
+    }
     let grade = ds.grades.find(
-      (g) => g.branchId === body.branchId && g.name.toLowerCase() === body.gradeName.toLowerCase(),
+      (g) =>
+        g.organisationId === actor.organisationId &&
+        g.branchId === body.branchId &&
+        g.name.toLowerCase() === body.gradeName.toLowerCase(),
     );
     const nextGrades = [...ds.grades];
     if (!grade) {
@@ -655,9 +795,18 @@ export async function handlePartDRoute(args: {
     const body = AssignTeacherBody.parse(await readBody());
     const section = ds.sections.find((s) => s.id === sectionId);
     if (!section) return { handled: true, status: 404, payload: { error: 'Section not found' } };
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      { organisationId: section.organisationId, branchId: section.branchId, sectionId: section.id },
+      date,
+    );
+    assertPersonInActorOrg(ds, actor, body.teacherPersonId);
 
     const nextAssignments = ds.teachingAssignments.map((ta) =>
-      ta.sectionId === sectionId && ta.isClassTeacher ? { ...ta, active: false } : ta,
+      ta.organisationId === actor.organisationId && ta.sectionId === sectionId && ta.isClassTeacher
+        ? { ...ta, active: false }
+        : ta,
     );
     nextAssignments.push({
       id: `ta_${crypto.randomBytes(4).toString('hex')}`,
@@ -678,7 +827,10 @@ export async function handlePartDRoute(args: {
   if (method === 'POST' && pathname === '/setup/subjects') {
     assertOfficeOrLeader(actor);
     const body = CreateSubjectBody.parse(await readBody());
-    const branchId = actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur;
+    const branchId = getDefaultBranchIdForOrg(ds, actor);
+    if (!branchId) {
+      return { handled: true, status: 400, payload: { error: 'No branch found for organisation.' } };
+    }
     const chapter = {
       id: `syl_${crypto.randomBytes(4).toString('hex')}`,
       organisationId: actor.organisationId,
@@ -704,8 +856,18 @@ export async function handlePartDRoute(args: {
   if (method === 'POST' && pathname === '/extended/import/commit') {
     assertOfficeOrLeader(actor);
     const body = ImportCommitBody.parse(await readBody());
-    const preview = previewStudentCsvImport(ds, body.csvText);
-    const targetBranchId = body.branchId ?? actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur;
+    if (body.branchId) {
+      assertBranchInActorScope(ds, actor, body.branchId);
+    }
+    const targetBranchId = body.branchId ?? getDefaultBranchIdForOrg(ds, actor);
+    if (!targetBranchId) {
+      return { handled: true, status: 400, payload: { error: 'No branch found for organisation.' } };
+    }
+    const orgScopedDs = {
+      ...ds,
+      students: ds.students.filter((s) => s.organisationId === actor.organisationId),
+    };
+    const preview = previewStudentCsvImport(orgScopedDs, body.csvText);
 
     const nextStudents = [...ds.students];
     const nextEnrolments = [...ds.enrolments];
@@ -735,7 +897,9 @@ export async function handlePartDRoute(args: {
         continue;
       }
       if (row.status === 'changed') {
-        const idx = nextStudents.findIndex((s) => s.admissionId === row.admissionId);
+        const idx = nextStudents.findIndex(
+          (s) => s.organisationId === actor.organisationId && s.admissionId === row.admissionId,
+        );
         if (idx >= 0) {
           nextStudents[idx] = { ...nextStudents[idx]!, fullName: row.fullName };
           updatedCount += 1;
@@ -746,8 +910,23 @@ export async function handlePartDRoute(args: {
         const sectionName = `${row.grade}${row.section}`.toUpperCase();
         const section =
           ds.sections.find(
-            (s) => s.branchId === targetBranchId && s.name.toUpperCase() === sectionName,
-          ) ?? ds.sections.find((s) => s.branchId === targetBranchId) ?? ds.sections[0]!;
+            (s) =>
+              s.organisationId === actor.organisationId &&
+              s.branchId === targetBranchId &&
+              s.name.toUpperCase() === sectionName,
+          ) ??
+          ds.sections.find(
+            (s) => s.organisationId === actor.organisationId && s.branchId === targetBranchId,
+          );
+        if (!section) {
+          errors.push({
+            rowNumber: row.rowNumber,
+            admissionId: row.admissionId,
+            fullName: row.fullName,
+            issue: 'No class section configured in this branch.',
+          });
+          continue;
+        }
         const studentId = `student_imp_${crypto.randomBytes(4).toString('hex')}`;
         const studentPersonId = `person_st_${crypto.randomBytes(4).toString('hex')}`;
         nextPeople.push({
@@ -858,7 +1037,7 @@ export async function handlePartDRoute(args: {
     const requestedSectionId = searchParams.get('sectionId');
     const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
-    let basePeriods = mod.timetable;
+    let basePeriods = mod.timetable.filter((p) => p.organisationId === actor.organisationId);
     if (requestedSectionId) {
       const targetSec = ds.sections.find((s) => s.id === requestedSectionId);
       if (!targetSec) return { handled: true, status: 404, payload: { error: 'Section not found' } };
@@ -872,31 +1051,51 @@ export async function handlePartDRoute(args: {
         },
         date,
       );
-      basePeriods = mod.timetable.filter((p) => p.sectionId === requestedSectionId);
+      basePeriods = basePeriods.filter((p) => p.sectionId === requestedSectionId);
     } else if (actor.activeRole === 'teacher') {
-      basePeriods = mod.timetable.filter(
+      basePeriods = basePeriods.filter(
         (p) => p.teacherPersonId === actor.personId || p.substitutePersonId === actor.personId,
       );
     } else if (actor.activeRole === 'student') {
-      const st = ds.students.find((s) => s.personId === actor.personId);
+      const st = ds.students.find(
+        (s) => s.organisationId === actor.organisationId && s.personId === actor.personId,
+      );
       const enr = st
-        ? ds.enrolments.find((e) => e.studentId === st.id && e.status === 'active')
+        ? ds.enrolments.find(
+            (e) =>
+              e.organisationId === actor.organisationId &&
+              e.studentId === st.id &&
+              e.status === 'active',
+          )
         : undefined;
-      basePeriods = enr ? mod.timetable.filter((p) => p.sectionId === enr.sectionId) : [];
+      basePeriods = enr ? basePeriods.filter((p) => p.sectionId === enr.sectionId) : [];
     } else if (actor.activeRole === 'guardian') {
       const linkedIds = ds.guardianLinks
-        .filter((l) => l.guardianPersonId === actor.personId && l.active && l.verified)
+        .filter(
+          (l) =>
+            l.organisationId === actor.organisationId &&
+            l.guardianPersonId === actor.personId &&
+            l.active &&
+            l.verified,
+        )
         .map((l) => l.studentId);
       const allowedSecs = new Set(
         ds.enrolments
-          .filter((e) => linkedIds.includes(e.studentId) && e.status === 'active')
+          .filter(
+            (e) =>
+              e.organisationId === actor.organisationId &&
+              linkedIds.includes(e.studentId) &&
+              e.status === 'active',
+          )
           .map((e) => e.sectionId),
       );
-      basePeriods = mod.timetable.filter((p) => allowedSecs.has(p.sectionId));
+      basePeriods = basePeriods.filter((p) => allowedSecs.has(p.sectionId));
     } else if (actor.activeRole === 'office' || actor.activeRole === 'principal') {
-      basePeriods = mod.timetable.filter(
+      basePeriods = basePeriods.filter(
         (p) => !actor.activeBranchId || p.branchId === actor.activeBranchId,
       );
+    } else if (actor.activeRole === 'support') {
+      basePeriods = [];
     }
 
     const sorted = [...basePeriods].sort((a, b) => a.periodNumber - b.periodNumber);
@@ -905,10 +1104,18 @@ export async function handlePartDRoute(args: {
       dayIndex: idx + 1,
       periods: sorted.map((p) => ({
         ...p,
-        sectionName: ds.sections.find((s) => s.id === p.sectionId)?.name ?? '',
-        teacherName: ds.people.find((x) => x.id === p.teacherPersonId)?.fullName ?? 'Staff',
+        sectionName:
+          ds.sections.find(
+            (s) => s.id === p.sectionId && s.organisationId === actor.organisationId,
+          )?.name ?? '',
+        teacherName:
+          ds.people.find(
+            (x) => x.id === p.teacherPersonId && x.organisationId === actor.organisationId,
+          )?.fullName ?? 'Staff',
         substituteName: p.substitutePersonId
-          ? ds.people.find((x) => x.id === p.substitutePersonId)?.fullName
+          ? ds.people.find(
+              (x) => x.id === p.substitutePersonId && x.organisationId === actor.organisationId,
+            )?.fullName
           : undefined,
       })),
     }));
@@ -920,10 +1127,20 @@ export async function handlePartDRoute(args: {
     const body = CreateTimetablePeriodBody.parse(await readBody());
     const section = ds.sections.find((s) => s.id === body.sectionId);
     if (!section) return { handled: true, status: 404, payload: { error: 'Section not found' } };
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      { organisationId: section.organisationId, branchId: section.branchId, sectionId: section.id },
+      date,
+    );
+    if (!body.isBreak) {
+      assertPersonInActorOrg(ds, actor, body.teacherPersonId);
+    }
 
-    // Teacher double-booking clash check
+    // Teacher double-booking clash check (scoped to organisation)
     const clash = mod.timetable.some(
       (p) =>
+        p.organisationId === actor.organisationId &&
         !body.isBreak &&
         !p.isBreak &&
         p.startTime === body.startTime &&
@@ -961,6 +1178,20 @@ export async function handlePartDRoute(args: {
   if (method === 'DELETE' && delPeriodMatch) {
     assertOfficeOrLeader(actor);
     const periodId = decodeURIComponent(delPeriodMatch[1]!);
+    const period = mod.timetable.find((p) => p.id === periodId);
+    if (!period) {
+      return { handled: true, status: 404, payload: { error: 'Timetable period not found' } };
+    }
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      {
+        organisationId: period.organisationId,
+        branchId: period.branchId,
+        sectionId: period.sectionId,
+      },
+      date,
+    );
     await store.updateModules({
       ...mod,
       timetable: mod.timetable.filter((p) => p.id !== periodId),
@@ -976,6 +1207,12 @@ export async function handlePartDRoute(args: {
     const body = CreateExamSheetBody.parse(await readBody());
     const section = ds.sections.find((s) => s.id === body.sectionId);
     if (!section) return { handled: true, status: 404, payload: { error: 'Section not found' } };
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      { organisationId: section.organisationId, branchId: section.branchId, sectionId: section.id },
+      date,
+    );
 
     const sheet = ExamSheetDefinitionSchema.parse({
       id: `exam_${crypto.randomBytes(4).toString('hex')}`,
@@ -994,11 +1231,32 @@ export async function handlePartDRoute(args: {
   if (method === 'POST' && pathname === '/staff/fees/create') {
     assertOfficeOrLeader(actor);
     const body = CreateFeeStructureBody.parse(await readBody());
+    if (body.studentId) {
+      assertCanViewStudent(ds, actor, body.studentId, date);
+    } else if (body.sectionId) {
+      const section = ds.sections.find((s) => s.id === body.sectionId);
+      if (!section) return { handled: true, status: 404, payload: { error: 'Section not found' } };
+      assertCanAccessSectionOrBranch(
+        ds,
+        actor,
+        {
+          organisationId: section.organisationId,
+          branchId: section.branchId,
+          sectionId: section.id,
+        },
+        date,
+      );
+    }
     const targetStudentIds = body.studentId
       ? [body.studentId]
       : body.sectionId
         ? ds.enrolments
-            .filter((e) => e.sectionId === body.sectionId && e.status === 'active')
+            .filter(
+              (e) =>
+                e.organisationId === actor.organisationId &&
+                e.sectionId === body.sectionId &&
+                e.status === 'active',
+            )
             .map((e) => e.studentId)
         : [];
     if (targetStudentIds.length === 0) {
@@ -1009,12 +1267,20 @@ export async function handlePartDRoute(args: {
       };
     }
 
+    const fallbackBranchId = getDefaultBranchIdForOrg(ds, actor);
     const created = targetStudentIds.map((sid) => {
-      const enr = ds.enrolments.find((e) => e.studentId === sid && e.status === 'active');
+      const enr = ds.enrolments.find(
+        (e) =>
+          e.organisationId === actor.organisationId && e.studentId === sid && e.status === 'active',
+      );
+      const branchId = enr?.branchId ?? fallbackBranchId;
+      if (!branchId) {
+        throw new AccessDeniedError('No branch found for organisation.');
+      }
       return FeeLedgerItemSchema.parse({
         id: `fee_${crypto.randomBytes(4).toString('hex')}`,
         organisationId: actor.organisationId,
-        branchId: enr?.branchId ?? actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur,
+        branchId,
         studentId: sid,
         feeHead: body.feeHead,
         termLabel: body.termLabel,
@@ -1158,7 +1424,12 @@ export async function handlePartDRoute(args: {
     const monthPrefix = searchParams.get('month') ?? date.slice(0, 7);
 
     const entries = ds.registerEntries
-      .filter((e) => e.studentId === studentId && e.date.startsWith(monthPrefix))
+      .filter(
+        (e) =>
+          e.organisationId === actor.organisationId &&
+          e.studentId === studentId &&
+          e.date.startsWith(monthPrefix),
+      )
       .sort((a, b) => b.date.localeCompare(a.date));
 
     // Always include the current day's computed attendance if in the requested month
@@ -1194,11 +1465,18 @@ export async function handlePartDRoute(args: {
     const receiptId = decodeURIComponent(rcptDownMatch[1]!);
     const receipt = mod.feeReceipts.find((r) => r.id === receiptId);
     if (!receipt) return { handled: true, status: 404, payload: { error: 'Receipt not found' } };
+    if (receipt.organisationId !== actor.organisationId) {
+      throw new AccessDeniedError('Receipt belongs to a different school organisation.');
+    }
     assertCanViewStudent(ds, actor, receipt.studentId, date);
 
-    const student = ds.students.find((s) => s.id === receipt.studentId);
-    const branch = ds.branches.find((b) => b.id === receipt.branchId);
-    const org = ds.organisations.find((o) => o.id === actor.organisationId) ?? ds.organisations[0];
+    const student = ds.students.find(
+      (s) => s.id === receipt.studentId && s.organisationId === actor.organisationId,
+    );
+    const branch = ds.branches.find(
+      (b) => b.id === receipt.branchId && b.organisationId === actor.organisationId,
+    );
+    const org = ds.organisations.find((o) => o.id === actor.organisationId);
     const textContent = [
       `${org?.displayName ?? 'SchoolChapter'} — OFFICIAL FEE RECEIPT`,
       `Receipt No: ${receipt.receiptNumber}`,
@@ -1227,13 +1505,25 @@ export async function handlePartDRoute(args: {
   if (method === 'GET' && rcDownMatch) {
     const studentId = decodeURIComponent(rcDownMatch[1]!);
     assertCanViewStudent(ds, actor, studentId, date);
-    const student = ds.students.find((s) => s.id === studentId)!;
-    const enr = ds.enrolments.find((e) => e.studentId === studentId && e.status === 'active');
-    const sec = enr ? ds.sections.find((s) => s.id === enr.sectionId) : undefined;
-    const published = mod.examMarks.filter(
-      (m) => m.studentId === studentId && m.status === 'published',
+    const student = ds.students.find(
+      (s) => s.id === studentId && s.organisationId === actor.organisationId,
+    )!;
+    const enr = ds.enrolments.find(
+      (e) =>
+        e.organisationId === actor.organisationId &&
+        e.studentId === studentId &&
+        e.status === 'active',
     );
-    const org = ds.organisations.find((o) => o.id === actor.organisationId) ?? ds.organisations[0];
+    const sec = enr
+      ? ds.sections.find((s) => s.id === enr.sectionId && s.organisationId === actor.organisationId)
+      : undefined;
+    const published = mod.examMarks.filter(
+      (m) =>
+        m.organisationId === actor.organisationId &&
+        m.studentId === studentId &&
+        m.status === 'published',
+    );
+    const org = ds.organisations.find((o) => o.id === actor.organisationId);
     const lines = [
       `${org?.displayName ?? 'SchoolChapter'} — PUBLISHED REPORT CARD`,
       `Student: ${student.fullName} (Admission ID: ${student.admissionId})`,
@@ -1275,13 +1565,18 @@ export async function handlePartDRoute(args: {
   if (method === 'GET' && emp360Match) {
     assertOfficeOrLeader(actor);
     const targetPersonId = decodeURIComponent(emp360Match[1]!);
-    const person = ds.people.find(
-      (p) => p.id === targetPersonId && p.organisationId === actor.organisationId,
-    );
-    if (!person) return { handled: true, status: 404, payload: { error: 'Employee not found' } };
+    const anyPerson = ds.people.find((p) => p.id === targetPersonId);
+    if (!anyPerson) return { handled: true, status: 404, payload: { error: 'Employee not found' } };
+    if (anyPerson.organisationId !== actor.organisationId) {
+      throw new AccessDeniedError('Employee belongs to a different school organisation.');
+    }
+    const person = anyPerson;
 
     const grant = ds.roleGrants.find(
-      (g) => g.personId === targetPersonId && g.context === 'staff',
+      (g) =>
+        g.personId === targetPersonId &&
+        g.organisationId === actor.organisationId &&
+        g.context === 'staff',
     );
     if (
       actor.activeRole !== 'owner' &&
@@ -1292,24 +1587,52 @@ export async function handlePartDRoute(args: {
       throw new AccessDeniedError('Cannot view employee from another branch.');
     }
 
-    const dir = ext.staffDirectory.find((d) => d.personId === targetPersonId);
-    const branch = ds.branches.find((b) => b.id === (dir?.branchId ?? grant?.branchId));
+    const orgBranchIds = getOrgBranchIds(ds, actor.organisationId);
+    const dir = ext.staffDirectory.find(
+      (d) => d.personId === targetPersonId && orgBranchIds.has(d.branchId),
+    );
+    const branch = ds.branches.find(
+      (b) => b.id === (dir?.branchId ?? grant?.branchId) && b.organisationId === actor.organisationId,
+    );
     const assignedSections = ds.teachingAssignments
-      .filter((ta) => ta.personId === targetPersonId && ta.active)
-      .map((ta) => ds.sections.find((s) => s.id === ta.sectionId)?.name)
+      .filter(
+        (ta) =>
+          ta.organisationId === actor.organisationId &&
+          ta.personId === targetPersonId &&
+          ta.active,
+      )
+      .map(
+        (ta) =>
+          ds.sections.find(
+            (s) => s.id === ta.sectionId && s.organisationId === actor.organisationId,
+          )?.name,
+      )
       .filter((n): n is string => Boolean(n));
     const timetable = mod.timetable
-      .filter((p) => p.teacherPersonId === targetPersonId || p.substitutePersonId === targetPersonId)
+      .filter(
+        (p) =>
+          p.organisationId === actor.organisationId &&
+          (p.teacherPersonId === targetPersonId || p.substitutePersonId === targetPersonId),
+      )
       .map((p) => ({
         ...p,
-        sectionName: ds.sections.find((s) => s.id === p.sectionId)?.name ?? '',
+        sectionName:
+          ds.sections.find(
+            (s) => s.id === p.sectionId && s.organisationId === actor.organisationId,
+          )?.name ?? '',
       }));
-    const attendance = mod.staffAttendance.filter((a) => a.personId === targetPersonId);
-    const leaves = mod.staffLeaves.filter((l) => l.personId === targetPersonId);
+    const attendance = mod.staffAttendance.filter(
+      (a) => a.organisationId === actor.organisationId && a.personId === targetPersonId,
+    );
+    const leaves = mod.staffLeaves.filter(
+      (l) => l.organisationId === actor.organisationId && l.personId === targetPersonId,
+    );
     const leaveBalance = mod.staffLeaveBalances.find((b) => b.personId === targetPersonId);
     const canSeeSalary = actor.activeRole === 'owner' || actor.activeRole === 'principal';
     const payslips = canSeeSalary
-      ? mod.payslips.filter((ps) => ps.personId === targetPersonId)
+      ? mod.payslips.filter(
+          (ps) => ps.organisationId === actor.organisationId && ps.personId === targetPersonId,
+        )
       : [];
 
     return {
@@ -1343,17 +1666,32 @@ export async function handlePartDRoute(args: {
   // =========================================================================
   if (method === 'GET' && pathname === '/employee/my-day') {
     if (actor.activeContext !== 'staff') throw new AccessDeniedError();
-    const person = ds.people.find((p) => p.id === actor.personId);
-    if (!person) return { handled: true, status: 404, payload: { error: 'Employee not found' } };
-    const dir = ext.staffDirectory.find((d) => d.personId === actor.personId);
-    const branch = ds.branches.find((b) => b.id === (dir?.branchId ?? actor.activeBranchId));
-    const attendance = mod.staffAttendance.find(
-      (a) => a.personId === actor.personId && a.date === date,
+    const person = ds.people.find(
+      (p) => p.id === actor.personId && p.organisationId === actor.organisationId,
     );
-    const leaves = mod.staffLeaves.filter((l) => l.personId === actor.personId);
+    if (!person) return { handled: true, status: 404, payload: { error: 'Employee not found' } };
+    const orgBranchIds = getOrgBranchIds(ds, actor.organisationId);
+    const dir = ext.staffDirectory.find(
+      (d) => d.personId === actor.personId && orgBranchIds.has(d.branchId),
+    );
+    const branch = ds.branches.find(
+      (b) => b.id === (dir?.branchId ?? actor.activeBranchId) && b.organisationId === actor.organisationId,
+    );
+    const attendance = mod.staffAttendance.find(
+      (a) =>
+        a.organisationId === actor.organisationId &&
+        a.personId === actor.personId &&
+        a.date === date,
+    );
+    const leaves = mod.staffLeaves.filter(
+      (l) => l.organisationId === actor.organisationId && l.personId === actor.personId,
+    );
     const leaveBalance = mod.staffLeaveBalances.find((b) => b.personId === actor.personId);
     const payslips = mod.payslips.filter(
-      (ps) => ps.personId === actor.personId && ps.approvalStatus === 'released',
+      (ps) =>
+        ps.organisationId === actor.organisationId &&
+        ps.personId === actor.personId &&
+        ps.approvalStatus === 'released',
     );
     return {
       handled: true,
@@ -1384,10 +1722,11 @@ export async function handlePartDRoute(args: {
     assertOfficeOrLeader(actor);
     const receiptId = decodeURIComponent(revMatch[1]!);
     const body = ReverseReceiptBody.parse(await readBody());
-    const receipt = mod.feeReceipts.find(
-      (r) => r.id === receiptId && r.organisationId === actor.organisationId,
-    );
+    const receipt = mod.feeReceipts.find((r) => r.id === receiptId);
     if (!receipt) return { handled: true, status: 404, payload: { error: 'Receipt not found' } };
+    if (receipt.organisationId !== actor.organisationId) {
+      throw new AccessDeniedError('Cannot reverse a receipt from another school organisation.');
+    }
     if (
       actor.activeRole !== 'owner' &&
       actor.activeBranchId &&
@@ -1404,7 +1743,7 @@ export async function handlePartDRoute(args: {
     }
 
     const nextReceipts = mod.feeReceipts.map((r) =>
-      r.id === receiptId
+      r.id === receiptId && r.organisationId === actor.organisationId
         ? {
             ...r,
             reversedAt: now,
@@ -1414,7 +1753,7 @@ export async function handlePartDRoute(args: {
         : r,
     );
     const nextLedger = mod.feeLedger.map((item) =>
-      item.id === receipt.feeLedgerItemId
+      item.id === receipt.feeLedgerItemId && item.organisationId === actor.organisationId
         ? { ...item, paidAmount: Math.max(0, item.paidAmount - receipt.amount) }
         : item,
     );
@@ -1479,7 +1818,9 @@ export async function handlePartDRoute(args: {
     const newAyByBranch = new Map(newAcademicYears.map((y) => [y.branchId, y.id]));
 
     const updatedOldYears = ds.academicYears.map((y) =>
-      newAyByBranch.has(y.branchId) ? { ...y, isCurrent: false } : y,
+      y.organisationId === actor.organisationId && newAyByBranch.has(y.branchId)
+        ? { ...y, isCurrent: false }
+        : y,
     );
 
     let promotedCount = 0;
@@ -1488,7 +1829,7 @@ export async function handlePartDRoute(args: {
     for (let i = 0; i < originalCount; i++) {
       const e = nextEnrolments[i]!;
       const newAyId = newAyByBranch.get(e.branchId);
-      if (e.status === 'active' && newAyId) {
+      if (e.organisationId === actor.organisationId && e.status === 'active' && newAyId) {
         // Archive previous enrolment with endDate & create dated new-year enrolment (preserving history!)
         nextEnrolments[i] = { ...e, status: 'transferred', endDate: date };
         nextEnrolments.push({
@@ -1521,6 +1862,14 @@ export async function handlePartDRoute(args: {
       idempotencyKey: `rollover_${actor.organisationId}_${nextLabel}_${now}`,
     };
 
+    const org = ds.organisations.find((o) => o.id === actor.organisationId);
+    const nextExtended = updateSchoolSettingsForOrg(
+      ext,
+      actor.organisationId,
+      { academicYearLabel: nextLabel },
+      { organisationName: org?.displayName ?? org?.name },
+    );
+
     await store.commitPatch({
       dataset: {
         ...ds,
@@ -1528,13 +1877,7 @@ export async function handlePartDRoute(args: {
         enrolments: nextEnrolments,
         auditEvents: [auditEvent, ...ds.auditEvents],
       },
-      extended: {
-        ...ext,
-        settings: {
-          ...ext.settings,
-          academicYearLabel: nextLabel,
-        },
-      },
+      extended: nextExtended,
     });
 
     return {

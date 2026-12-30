@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   DEFAULT_DEMO_DATE,
   ExtendedModulesData,
+  LAKEVIEW_IDS,
   SchoolDataset,
   SchoolDate,
   SchoolModulesData,
@@ -121,6 +122,21 @@ export class JsonFileStore {
           if (!parsed.uploadedFiles) parsed.uploadedFiles = [];
           if (!parsed.deletionRequests) parsed.deletionRequests = [];
           if (!parsed.pushTokens) parsed.pushTokens = [];
+          const primaryOrgId =
+            parsed.dataset.organisations.find((o) => o.id === LAKEVIEW_IDS.org)?.id ??
+            parsed.dataset.organisations[0]?.id ??
+            LAKEVIEW_IDS.org;
+          if (!parsed.extended.settingsByOrg) {
+            parsed.extended.settingsByOrg = { [primaryOrgId]: parsed.extended.settings };
+          }
+          if (!parsed.extended.payrollCloseByOrg) {
+            parsed.extended.payrollCloseByOrg = { [primaryOrgId]: parsed.extended.payrollClose };
+          }
+          if (!parsed.extended.whatsappWalletByOrg) {
+            parsed.extended.whatsappWalletByOrg = {
+              [primaryOrgId]: parsed.extended.whatsappWallet,
+            };
+          }
           return parsed as PersistedApiState;
         }
       } catch {

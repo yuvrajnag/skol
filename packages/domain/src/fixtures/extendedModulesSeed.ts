@@ -38,9 +38,12 @@ export interface ExtendedModulesData {
   importBatches: ImportBatchSummary[];
   staffDirectory: StaffDirectoryEntry[];
   payrollClose: PayrollCloseState;
+  payrollCloseByOrg?: Record<string, PayrollCloseState>;
   whatsappWallet: WhatsAppWallet;
+  whatsappWalletByOrg?: Record<string, WhatsAppWallet>;
   whatsappLogs: WhatsAppDeliveryLog[];
   settings: SchoolSettings;
+  settingsByOrg?: Record<string, SchoolSettings>;
 }
 
 export function createExtendedModulesSeed(
@@ -421,8 +424,11 @@ export function createExtendedModulesSeed(
     importBatches: [],
     staffDirectory,
     payrollClose,
+    payrollCloseByOrg: { [orgId]: payrollClose },
     whatsappWallet,
+    whatsappWalletByOrg: { [orgId]: whatsappWallet },
     whatsappLogs,
     settings,
+    settingsByOrg: { [orgId]: settings },
   };
 }

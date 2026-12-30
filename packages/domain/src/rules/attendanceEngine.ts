@@ -62,8 +62,16 @@ function cloneDataset(dataset: SchoolDataset): SchoolDataset {
   };
 }
 
-function hasIdempotencyKey(dataset: SchoolDataset, key: IdempotencyKey): boolean {
-  return dataset.auditEvents.some((e) => e.idempotencyKey === key);
+function hasIdempotencyKey(
+  dataset: SchoolDataset,
+  key: IdempotencyKey,
+  organisationId?: string,
+): boolean {
+  return dataset.auditEvents.some(
+    (e) =>
+      e.idempotencyKey === key &&
+      (!organisationId || e.organisationId === organisationId),
+  );
 }
 
 function getActiveSectionEnrolments(dataset: SchoolDataset, sectionId: string, date: SchoolDate) {
@@ -334,9 +342,11 @@ export function submitRegister(
 
   const registerId = `reg_${input.sectionId}_${input.date}`;
 
-  // Replay protection via idempotency key.
-  if (hasIdempotencyKey(dataset, input.idempotencyKey)) {
-    const existingReg = dataset.registers.find((r) => r.id === registerId);
+  // Replay protection via idempotency key (scoped to the actor's organisation).
+  if (hasIdempotencyKey(dataset, input.idempotencyKey, actor.organisationId)) {
+    const existingReg = dataset.registers.find(
+      (r) => r.id === registerId && r.organisationId === actor.organisationId,
+    );
     if (existingReg) {
       return {
         dataset,
@@ -560,7 +570,10 @@ export function correctRegisterEntry(
   IdempotencyKeySchema.parse(input.idempotencyKey);
 
   const existingRevision = dataset.registerRevisions.find(
-    (rev) => rev.idempotencyKey === input.idempotencyKey,
+    (rev) =>
+      rev.idempotencyKey === input.idempotencyKey &&
+      rev.organisationId === actor.organisationId &&
+      rev.registerId === input.registerId,
   );
   if (existingRevision) {
     const existingEntry = dataset.registerEntries.find(
@@ -580,6 +593,9 @@ export function correctRegisterEntry(
   const register = registerIdx >= 0 ? dataset.registers[registerIdx] : undefined;
   if (!register) {
     throw new Error(`Register not found: ${input.registerId}`);
+  }
+  if (register.organisationId !== actor.organisationId) {
+    assertCanEditRegister(dataset, actor, register.sectionId, register.date);
   }
   if (register.status === 'draft') {
     throw new ConflictError('Cannot record a post-submission correction on a draft register.');
@@ -934,7 +950,10 @@ export function respondToNotice(
   IdempotencyKeySchema.parse(input.idempotencyKey);
 
   const existingAck = dataset.acknowledgements.find(
-    (a) => a.idempotencyKey === input.idempotencyKey,
+    (a) =>
+      a.idempotencyKey === input.idempotencyKey &&
+      a.organisationId === actor.organisationId &&
+      a.guardianPersonId === actor.personId,
   );
   if (existingAck) {
     return { dataset, acknowledgement: existingAck, wasDuplicate: true };

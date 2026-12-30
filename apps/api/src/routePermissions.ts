@@ -8,6 +8,96 @@ import {
 } from '@schoolchapter/domain';
 
 /**
+ * Returns true iff `targetOrgId` matches the signed-in session's organisation AND
+ * (for branch-scoped roles) `targetBranchId` is either org-wide (undefined) or equals `actor.activeBranchId`.
+ */
+export function isInActorOrgAndBranch(
+  actor: ActorContext,
+  targetOrgId: string | undefined,
+  targetBranchId?: string,
+): boolean {
+  if (!targetOrgId || targetOrgId !== actor.organisationId) {
+    return false;
+  }
+  if (actor.activeRole === 'owner') {
+    return true;
+  }
+  const branchScope = actor.activeBranchId ?? null;
+  return !branchScope || !targetBranchId || targetBranchId === branchScope;
+}
+
+/** Returns the set of branch IDs belonging strictly to `organisationId`. */
+export function getOrgBranchIds(ds: SchoolDataset, organisationId: string): Set<string> {
+  return new Set(ds.branches.filter((b) => b.organisationId === organisationId).map((b) => b.id));
+}
+
+/** Returns the actor's active branch or the first branch belonging to the actor's organisation (never another school's branch). */
+export function getDefaultBranchIdForOrg(
+  ds: SchoolDataset,
+  actor: ActorContext,
+): string | undefined {
+  if (actor.activeBranchId) {
+    const owned = ds.branches.find(
+      (b) => b.id === actor.activeBranchId && b.organisationId === actor.organisationId,
+    );
+    if (owned) return owned.id;
+  }
+  return ds.branches.find((b) => b.organisationId === actor.organisationId)?.id;
+}
+
+/** Enforces that `branchId` belongs to the actor's organisation and (for non-owner) the actor's active branch. */
+export function assertBranchInActorScope(
+  ds: SchoolDataset,
+  actor: ActorContext,
+  branchId: string,
+): void {
+  const branch = ds.branches.find((b) => b.id === branchId);
+  if (!branch || branch.organisationId !== actor.organisationId) {
+    throw new AccessDeniedError('Branch belongs to a different school organisation.');
+  }
+  if (actor.activeRole !== 'owner' && actor.activeBranchId && branch.id !== actor.activeBranchId) {
+    throw new AccessDeniedError('Access denied for another branch.');
+  }
+}
+
+/** Enforces that `personId` belongs to the actor's organisation. */
+export function assertPersonInActorOrg(
+  ds: SchoolDataset,
+  actor: ActorContext,
+  personId: string,
+): void {
+  const person = ds.people.find((p) => p.id === personId);
+  if (!person || person.organisationId !== actor.organisationId) {
+    throw new AccessDeniedError('Person belongs to a different school organisation.');
+  }
+}
+
+/**
+ * Enforces org + branch scoping on a student record (including deactivated students during setup edits).
+ */
+export function assertStudentInActorOrgAndBranch(
+  ds: SchoolDataset,
+  actor: ActorContext,
+  studentId: string,
+): void {
+  const student = ds.students.find((s) => s.id === studentId);
+  if (!student || student.organisationId !== actor.organisationId) {
+    throw new AccessDeniedError('Student belongs to a different school organisation.');
+  }
+  if (actor.activeRole === 'owner') return;
+  const enr =
+    ds.enrolments.find(
+      (e) => e.studentId === studentId && e.organisationId === actor.organisationId && e.status === 'active',
+    ) ??
+    ds.enrolments.find(
+      (e) => e.studentId === studentId && e.organisationId === actor.organisationId,
+    );
+  if (enr && actor.activeBranchId && enr.branchId !== actor.activeBranchId) {
+    throw new AccessDeniedError('Student belongs to another branch.');
+  }
+}
+
+/**
  * Enforces strict org + branch + section/student scoping on any section- or branch-owned
  * resource (uploaded files, timetables, photo albums, calendar events, study resources).
  */
@@ -135,9 +225,14 @@ export function assertCanAccessStudentLesson(
 ): void {
   assertCanViewStudent(ds, actor, studentId, date);
   const enr = ds.enrolments.find(
-    (e) => e.studentId === studentId && e.status === 'active',
+    (e) =>
+      e.studentId === studentId &&
+      e.organisationId === actor.organisationId &&
+      e.status === 'active',
   );
-  const lesson = mod.lessons.find((l) => l.id === lessonPostId);
+  const lesson = mod.lessons.find(
+    (l) => l.id === lessonPostId && l.organisationId === actor.organisationId,
+  );
   if (!enr || !lesson || lesson.sectionId !== enr.sectionId) {
     throw new AccessDeniedError('Lesson does not belong to this student’s class section.');
   }

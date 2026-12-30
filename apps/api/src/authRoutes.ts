@@ -4,6 +4,9 @@ import {
   ActorContext,
   LAKEVIEW_IDS,
   WorkspaceContextSchema,
+  createDefaultPayrollClose,
+  createDefaultSchoolSettings,
+  createDefaultWhatsAppWallet,
 } from '@schoolchapter/domain';
 import { z } from 'zod';
 import {
@@ -20,6 +23,11 @@ import {
   verifyPassword,
 } from './auth';
 import type { ModuleRouteResult } from './moduleRoutes';
+import {
+  assertBranchInActorScope,
+  assertStudentInActorOrgAndBranch,
+  getDefaultBranchIdForOrg,
+} from './routePermissions';
 import type { JsonFileStore } from './store';
 
 const StudentLoginBody = z.object({
@@ -110,8 +118,9 @@ export async function handlePublicAuthRoute(args: {
   now: string;
   readBody: () => Promise<unknown>;
   devAuth: { allowed: boolean; code?: 'DEV_MODE_DISABLED' | 'DEV_ACCESS_FORBIDDEN' };
+  allowPublicSchoolSignup?: boolean;
 }): Promise<ModuleRouteResult> {
-  const { method, pathname, store, now, readBody, devAuth } = args;
+  const { method, pathname, store, now, readBody, devAuth, allowPublicSchoolSignup = false } = args;
   const ds = store.getDataset();
   const auth = store.getAuth();
 
@@ -329,9 +338,28 @@ export async function handlePublicAuthRoute(args: {
       consentAcceptedAt: cred.consentAcceptedAt ?? now,
     };
 
-    // Record parental consent for every active child linked to this guardian!
+    const guardianGrant = ds.roleGrants.find(
+      (g) => g.personId === cred.personId && g.role === 'guardian' && g.active,
+    );
+    if (!guardianGrant) {
+      return {
+        handled: true,
+        status: 403,
+        payload: {
+          error: 'This number is not linked to an active parent record.',
+          code: 'NOT_A_GUARDIAN',
+        },
+      };
+    }
+
+    // Record parental consent for every active child linked to this guardian in their organisation!
     const linkedStudentIds = ds.guardianLinks
-      .filter((l) => l.guardianPersonId === cred.personId && l.active)
+      .filter(
+        (l) =>
+          l.organisationId === guardianGrant.organisationId &&
+          l.guardianPersonId === cred.personId &&
+          l.active,
+      )
       .map((l) => l.studentId);
     const nextConsents = [...auth.parentalConsents];
     for (const sid of linkedStudentIds) {
@@ -352,7 +380,7 @@ export async function handlePublicAuthRoute(args: {
         otpChallenges: nextChallenges,
         parentalConsents: nextConsents,
       },
-      organisationId: LAKEVIEW_IDS.org,
+      organisationId: guardianGrant.organisationId,
       personId: cred.personId,
       role: 'guardian',
       context: 'family',
@@ -676,7 +704,19 @@ export async function handlePublicAuthRoute(args: {
   }
 
   // 5. Self-Service "Register a School" Wizard (BRIEF.md §2 & §3)
+  // Disabled by default behind ALLOW_PUBLIC_SCHOOL_SIGNUP=true until multi-tenant isolation & identity tests pass.
   if (method === 'POST' && pathname === '/auth/register-school') {
+    if (!allowPublicSchoolSignup) {
+      return {
+        handled: true,
+        status: 403,
+        payload: {
+          error:
+            'Public school signup is currently disabled. Set ALLOW_PUBLIC_SCHOOL_SIGNUP=true to enable it.',
+          code: 'PUBLIC_SIGNUP_DISABLED',
+        },
+      };
+    }
     const body = RegisterSchoolBody.parse(await readBody());
     const mobile = normalizeMobile(body.mobileNumber);
     const derivedCode =
@@ -799,6 +839,30 @@ export async function handlePublicAuthRoute(args: {
       },
     ];
 
+    const ext = store.getExtended();
+    const orgSettings = createDefaultSchoolSettings({
+      organisationName: body.schoolName,
+      schoolCode: code,
+      academicYearLabel: '2027-28',
+    });
+    const orgPayrollClose = createDefaultPayrollClose(ownerPersonId, now);
+    const orgWhatsappWallet = createDefaultWhatsAppWallet();
+    const nextExtended = {
+      ...ext,
+      settingsByOrg: {
+        ...(ext.settingsByOrg ?? { [LAKEVIEW_IDS.org]: ext.settings }),
+        [orgId]: orgSettings,
+      },
+      payrollCloseByOrg: {
+        ...(ext.payrollCloseByOrg ?? { [LAKEVIEW_IDS.org]: ext.payrollClose }),
+        [orgId]: orgPayrollClose,
+      },
+      whatsappWalletByOrg: {
+        ...(ext.whatsappWalletByOrg ?? { [LAKEVIEW_IDS.org]: ext.whatsappWallet }),
+        [orgId]: orgWhatsappWallet,
+      },
+    };
+
     const issued = issueSession({
       auth: { ...auth, credentials: nextCreds },
       organisationId: orgId,
@@ -809,7 +873,11 @@ export async function handlePublicAuthRoute(args: {
       nowIso: now,
     });
 
-    await store.commitPatch({ dataset: nextDataset, auth: issued.auth });
+    await store.commitPatch({
+      dataset: nextDataset,
+      auth: issued.auth,
+      extended: nextExtended,
+    });
     const profile = buildSessionProfile(nextDataset, issued.auth, issued.session);
     return {
       handled: true,
@@ -846,7 +914,12 @@ export async function handleAuthenticatedAuthRoute(args: {
     const availableContexts = Array.from(
       new Set(
         ds.roleGrants
-          .filter((g) => g.personId === actor.personId && g.active)
+          .filter(
+            (g) =>
+              g.personId === actor.personId &&
+              g.organisationId === actor.organisationId &&
+              g.active,
+          )
           .map((g) => g.context),
       ),
     );
@@ -929,7 +1002,11 @@ export async function handleAuthenticatedAuthRoute(args: {
   if (method === 'POST' && pathname === '/auth/logout-all') {
     let revokedCount = 0;
     const nextSessions = auth.sessions.map((s) => {
-      if (s.personId === actor.personId && !s.revokedAt) {
+      if (
+        s.personId === actor.personId &&
+        s.organisationId === actor.organisationId &&
+        !s.revokedAt
+      ) {
         revokedCount += 1;
         return { ...s, revokedAt: now };
       }
@@ -949,11 +1026,15 @@ export async function handleAuthenticatedAuthRoute(args: {
       throw new AccessDeniedError();
     }
     const body = StaffInviteCreateBody.parse(await readBody());
+    if (body.branchId) {
+      assertBranchInActorScope(ds, actor, body.branchId);
+    }
+    const resolvedBranchId = body.branchId ?? getDefaultBranchIdForOrg(ds, actor);
     const inviteCode = `INV-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const invitation = {
       id: `inv_${crypto.randomBytes(5).toString('hex')}`,
       organisationId: actor.organisationId,
-      branchId: body.branchId ?? actor.activeBranchId ?? LAKEVIEW_IDS.branchMadhapur,
+      branchId: resolvedBranchId,
       fullName: body.fullName,
       mobileNumber: normalizeMobile(body.mobileNumber),
       role: body.role,
@@ -980,7 +1061,11 @@ export async function handleAuthenticatedAuthRoute(args: {
     }
     const studentId = decodeURIComponent(resetStudMatch[1]!);
     const student = ds.students.find((s) => s.id === studentId);
-    if (!student || !student.personId) {
+    if (!student) {
+      return { handled: true, status: 404, payload: { error: 'Student account not found' } };
+    }
+    assertStudentInActorOrgAndBranch(ds, actor, studentId);
+    if (!student.personId) {
       return { handled: true, status: 404, payload: { error: 'Student account not found' } };
     }
     const tempPassword = `Temp@${crypto.randomInt(1000, 9999)}`;

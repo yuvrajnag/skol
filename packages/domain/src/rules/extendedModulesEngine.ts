@@ -1,5 +1,5 @@
 import { ExtendedModulesData } from '../fixtures/extendedModulesSeed';
-import { SchoolDataset } from '../fixtures/lakeview';
+import { LAKEVIEW_IDS, SchoolDataset } from '../fixtures/lakeview';
 import {
   CalendarEvent,
   CalendarEventSchema,
@@ -7,8 +7,10 @@ import {
   HomeworkSubmissionRecordSchema,
   IsoTimestamp,
   PayrollCloseState,
+  PayrollCloseStateSchema,
   SchoolDate,
   SchoolSettings,
+  SchoolSettingsSchema,
   StudentImportPreviewRow,
   StudentImportPreviewRowSchema,
   StudentRemark,
@@ -17,6 +19,8 @@ import {
   StudyResourceSchema,
   SyllabusChapter,
   WhatsAppDeliveryLogSchema,
+  WhatsAppWallet,
+  WhatsAppWalletSchema,
 } from '../types/index';
 
 /**
@@ -377,17 +381,189 @@ export function simulateWhatsAppFeeReminders(
   };
 }
 
+export function createDefaultSchoolSettings(input: {
+  organisationName: string;
+  schoolCode: string;
+  academicYearLabel?: string;
+  renewalDate?: SchoolDate;
+}): SchoolSettings {
+  return SchoolSettingsSchema.parse({
+    organisationName: input.organisationName,
+    schoolCode: input.schoolCode,
+    board: 'State Board',
+    medium: 'English',
+    academicYearLabel: input.academicYearLabel ?? '2027-28',
+    absenceWindowMinutes: 5,
+    lateCountsAsAttending: true,
+    allowStudentFeeSummary: false,
+    requireSeparatePayrollApprover: true,
+    storageUsedMb: 0,
+    storageQuotaMb: 2048,
+    onboardingStepCompleted: 1,
+    activeStudentSnapshotCount: 0,
+    monthlyPlanInr: 500,
+    planTierLabel: '1–150 students · ₹500/month (₹6,000/yr)',
+    renewalDate: input.renewalDate ?? '2028-06-01',
+  });
+}
+
+export function getSchoolSettingsForOrg(
+  ext: ExtendedModulesData,
+  organisationId: string,
+  fallback?: { organisationName?: string; schoolCode?: string },
+): SchoolSettings {
+  const existing = ext.settingsByOrg?.[organisationId];
+  if (existing) return existing;
+  if (organisationId === LAKEVIEW_IDS.org) return ext.settings;
+  return createDefaultSchoolSettings({
+    organisationName: fallback?.organisationName ?? 'School',
+    schoolCode: fallback?.schoolCode ?? 'SCHOOL',
+  });
+}
+
+export function updateSchoolSettingsForOrg(
+  ext: ExtendedModulesData,
+  organisationId: string,
+  patch: Partial<SchoolSettings>,
+  fallback?: { organisationName?: string; schoolCode?: string },
+): ExtendedModulesData {
+  const current = getSchoolSettingsForOrg(ext, organisationId, fallback);
+  const updated = SchoolSettingsSchema.parse({
+    ...current,
+    ...patch,
+  });
+  const baseMap: Record<string, SchoolSettings> = ext.settingsByOrg
+    ? { ...ext.settingsByOrg }
+    : { [LAKEVIEW_IDS.org]: ext.settings };
+  baseMap[organisationId] = updated;
+  return {
+    ...ext,
+    settings: organisationId === LAKEVIEW_IDS.org ? updated : ext.settings,
+    settingsByOrg: baseMap,
+  };
+}
+
+export function createDefaultPayrollClose(
+  preparedByPersonId: string,
+  now: IsoTimestamp,
+): PayrollCloseState {
+  return PayrollCloseStateSchema.parse({
+    periodLabel: 'June 2027',
+    stage: 'attendance_review',
+    preparedByPersonId,
+    updatedAt: now,
+  });
+}
+
+export function getPayrollCloseForOrg(
+  ext: ExtendedModulesData,
+  organisationId: string,
+  fallbackActorPersonId?: string,
+  now?: IsoTimestamp,
+): PayrollCloseState {
+  const existing = ext.payrollCloseByOrg?.[organisationId];
+  if (existing) return existing;
+  if (organisationId === LAKEVIEW_IDS.org) return ext.payrollClose;
+  return createDefaultPayrollClose(
+    fallbackActorPersonId ?? 'unassigned',
+    now ?? '2027-07-01T00:00:00.000Z',
+  );
+}
+
+export function advancePayrollCloseForOrg(
+  ext: ExtendedModulesData,
+  organisationId: string,
+  input: {
+    nextStage: PayrollCloseState['stage'];
+    actorPersonId: string;
+    now: IsoTimestamp;
+  },
+): ExtendedModulesData {
+  const orgSettings = getSchoolSettingsForOrg(ext, organisationId);
+  const current = getPayrollCloseForOrg(ext, organisationId, input.actorPersonId, input.now);
+  if (
+    input.nextStage === 'approved' &&
+    orgSettings.requireSeparatePayrollApprover &&
+    current.preparedByPersonId === input.actorPersonId
+  ) {
+    throw new Error(
+      'The person who prepared this payroll run cannot approve it. Ask an independent reviewer (Principal/Owner) to approve.',
+    );
+  }
+  const updated: PayrollCloseState = {
+    ...current,
+    stage: input.nextStage,
+    preparedByPersonId:
+      input.nextStage === 'prepared' ? input.actorPersonId : current.preparedByPersonId,
+    approvedByPersonId:
+      input.nextStage === 'approved' ? input.actorPersonId : current.approvedByPersonId,
+    updatedAt: input.now,
+  };
+  const baseMap: Record<string, PayrollCloseState> = ext.payrollCloseByOrg
+    ? { ...ext.payrollCloseByOrg }
+    : { [LAKEVIEW_IDS.org]: ext.payrollClose };
+  baseMap[organisationId] = updated;
+  return {
+    ...ext,
+    payrollClose: organisationId === LAKEVIEW_IDS.org ? updated : ext.payrollClose,
+    payrollCloseByOrg: baseMap,
+  };
+}
+
+export function createDefaultWhatsAppWallet(): WhatsAppWallet {
+  return WhatsAppWalletSchema.parse({
+    creditBalanceInr: 0,
+    ratePerMessageInr: 0.115,
+    monthlyCapInr: 500,
+    spentThisMonthInr: 0,
+    optedInGuardians: 0,
+    optedOutGuardians: 0,
+  });
+}
+
+export function getWhatsAppWalletForOrg(
+  ext: ExtendedModulesData,
+  organisationId: string,
+): WhatsAppWallet {
+  const existing = ext.whatsappWalletByOrg?.[organisationId];
+  if (existing) return existing;
+  if (organisationId === LAKEVIEW_IDS.org) return ext.whatsappWallet;
+  return createDefaultWhatsAppWallet();
+}
+
+export function simulateWhatsAppFeeRemindersForOrg(
+  ext: ExtendedModulesData,
+  organisationId: string,
+  input: {
+    recipients: Array<{ studentName: string; guardianName: string; optedIn: boolean }>;
+    now: IsoTimestamp;
+  },
+): { ext: ExtendedModulesData; delivered: number; suppressed: number; totalCostInr: number } {
+  const wallet = getWhatsAppWalletForOrg(ext, organisationId);
+  const res = simulateWhatsAppFeeReminders(
+    { ...ext, whatsappWallet: wallet },
+    { organisationId, recipients: input.recipients, now: input.now },
+  );
+  const baseMap: Record<string, WhatsAppWallet> = ext.whatsappWalletByOrg
+    ? { ...ext.whatsappWalletByOrg }
+    : { [LAKEVIEW_IDS.org]: ext.whatsappWallet };
+  baseMap[organisationId] = res.ext.whatsappWallet;
+  return {
+    ...res,
+    ext: {
+      ...res.ext,
+      whatsappWallet:
+        organisationId === LAKEVIEW_IDS.org ? res.ext.whatsappWallet : ext.whatsappWallet,
+      whatsappWalletByOrg: baseMap,
+    },
+  };
+}
+
 export function updateSchoolSettings(
   ext: ExtendedModulesData,
   patch: Partial<SchoolSettings>,
 ): ExtendedModulesData {
-  return {
-    ...ext,
-    settings: {
-      ...ext.settings,
-      ...patch,
-    },
-  };
+  return updateSchoolSettingsForOrg(ext, LAKEVIEW_IDS.org, patch);
 }
 
 /** Computes the next working school date, skipping Sundays and calendar holidays (BRIEF.md §6). */

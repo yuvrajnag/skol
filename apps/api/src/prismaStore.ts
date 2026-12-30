@@ -1,12 +1,16 @@
 import { PrismaClient } from '@prisma/client';
-import type {
-  AttendanceStatus,
-  ExtendedModulesData,
-  Role,
-  SchoolDataset,
-  SchoolDate,
-  SchoolModulesData,
-  WorkspaceContext,
+import {
+  LAKEVIEW_IDS,
+  type AttendanceStatus,
+  type ExtendedModulesData,
+  type PayrollCloseState,
+  type Role,
+  type SchoolDataset,
+  type SchoolDate,
+  type SchoolModulesData,
+  type SchoolSettings,
+  type WhatsAppWallet,
+  type WorkspaceContext,
 } from '@schoolchapter/domain';
 import type { AuthStoreState } from './auth';
 import type {
@@ -45,10 +49,8 @@ export class PrismaPostgresAdapter {
   }
 
   async loadAll(): Promise<PersistedApiState | null> {
-    const setting = await this.prisma.schoolSettingRecord.findUnique({
-      where: { id: SINGLETON_ID },
-    });
-    if (!setting) return null;
+    const settingRows = await this.prisma.schoolSettingRecord.findMany();
+    if (settingRows.length === 0) return null;
 
     const [
       organisations,
@@ -91,8 +93,8 @@ export class PrismaPostgresAdapter {
       photoAlbums,
       importBatches,
       staffDirectory,
-      payrollClose,
-      waWallet,
+      payrollCloseRows,
+      waWalletRows,
       whatsappLogs,
       credentials,
       trustedDevices,
@@ -144,8 +146,8 @@ export class PrismaPostgresAdapter {
       this.prisma.photoAlbumRecord.findMany(),
       this.prisma.importBatchRecord.findMany(),
       this.prisma.staffDirectoryRecord.findMany(),
-      this.prisma.payrollCloseRecord.findUnique({ where: { id: SINGLETON_ID } }),
-      this.prisma.whatsAppWalletRecord.findUnique({ where: { id: SINGLETON_ID } }),
+      this.prisma.payrollCloseRecord.findMany(),
+      this.prisma.whatsAppWalletRecord.findMany(),
       this.prisma.whatsAppLogRecord.findMany(),
       this.prisma.accountCredential.findMany(),
       this.prisma.deviceTrust.findMany(),
@@ -157,6 +159,66 @@ export class PrismaPostgresAdapter {
       this.prisma.accountDeletionRequest.findMany(),
       this.prisma.pushDeviceToken.findMany(),
     ]);
+
+    const primaryOrgId =
+      organisations.find((o) => o.id === LAKEVIEW_IDS.org)?.id ??
+      organisations[0]?.id ??
+      settingRows[0]!.id;
+    const setting =
+      settingRows.find((r) => r.id === primaryOrgId) ??
+      settingRows.find((r) => r.id === SINGLETON_ID) ??
+      settingRows[0]!;
+    const primaryOrg = organisations.find((o) => o.id === primaryOrgId);
+
+    const settingsByOrg: Record<string, SchoolSettings> = {};
+    for (const row of settingRows) {
+      const key = row.id === SINGLETON_ID ? primaryOrgId : row.id;
+      settingsByOrg[key] = {
+        organisationName: row.organisationName,
+        schoolCode: row.schoolCode,
+        board: row.board,
+        medium: row.medium,
+        academicYearLabel: row.academicYearLabel,
+        absenceWindowMinutes: row.absenceWindowMinutes,
+        lateCountsAsAttending: row.lateCountsAsAttending,
+        allowStudentFeeSummary: row.allowStudentFeeSummary,
+        requireSeparatePayrollApprover: row.requireSeparatePayrollApprover,
+        storageUsedMb: row.storageUsedMb,
+        storageQuotaMb: row.storageQuotaMb,
+        onboardingStepCompleted: row.onboardingStepCompleted,
+        activeStudentSnapshotCount: row.activeStudentSnapshotCount,
+        monthlyPlanInr: row.monthlyPlanInr,
+        planTierLabel: row.planTierLabel,
+        renewalDate: row.renewalDate as SchoolDate,
+      };
+    }
+
+    const payrollCloseByOrg: Record<string, PayrollCloseState> = {};
+    for (const row of payrollCloseRows) {
+      const key = row.id === SINGLETON_ID ? primaryOrgId : row.id;
+      payrollCloseByOrg[key] = {
+        periodLabel: row.periodLabel,
+        stage: row.stage as ExtendedModulesData['payrollClose']['stage'],
+        preparedByPersonId: row.preparedByPersonId,
+        approvedByPersonId: row.approvedByPersonId ?? undefined,
+        updatedAt: row.updatedAt,
+      };
+    }
+    const payrollClose = payrollCloseByOrg[primaryOrgId];
+
+    const whatsappWalletByOrg: Record<string, WhatsAppWallet> = {};
+    for (const row of waWalletRows) {
+      const key = row.id === SINGLETON_ID ? primaryOrgId : row.id;
+      whatsappWalletByOrg[key] = {
+        creditBalanceInr: row.creditBalanceInr,
+        ratePerMessageInr: row.ratePerMessageInr,
+        monthlyCapInr: row.monthlyCapInr,
+        spentThisMonthInr: row.spentThisMonthInr,
+        optedInGuardians: row.optedInGuardians,
+        optedOutGuardians: row.optedOutGuardians,
+      };
+    }
+    const waWallet = whatsappWalletByOrg[primaryOrgId];
 
     const devicesByPerson = new Map<string, string[]>();
     for (const dt of trustedDevices) {
@@ -679,37 +741,22 @@ export class PrismaPostgresAdapter {
         assignedClasses: sd.assignedClasses,
         openIssuesCount: sd.openIssuesCount,
       })),
-      payrollClose: payrollClose
-        ? {
-            periodLabel: payrollClose.periodLabel,
-            stage: payrollClose.stage as ExtendedModulesData['payrollClose']['stage'],
-            preparedByPersonId: payrollClose.preparedByPersonId,
-            approvedByPersonId: payrollClose.approvedByPersonId ?? undefined,
-            updatedAt: payrollClose.updatedAt,
-          }
-        : {
-            periodLabel: 'June 2027',
-            stage: 'validated',
-            preparedByPersonId: 'person_r_das',
-            updatedAt: new Date().toISOString(),
-          },
-      whatsappWallet: waWallet
-        ? {
-            creditBalanceInr: waWallet.creditBalanceInr,
-            ratePerMessageInr: waWallet.ratePerMessageInr,
-            monthlyCapInr: waWallet.monthlyCapInr,
-            spentThisMonthInr: waWallet.spentThisMonthInr,
-            optedInGuardians: waWallet.optedInGuardians,
-            optedOutGuardians: waWallet.optedOutGuardians,
-          }
-        : {
-            creditBalanceInr: 500,
-            ratePerMessageInr: 0.115,
-            monthlyCapInr: 1500,
-            spentThisMonthInr: 0,
-            optedInGuardians: 0,
-            optedOutGuardians: 0,
-          },
+      payrollClose: payrollClose ?? {
+        periodLabel: 'June 2027',
+        stage: 'validated',
+        preparedByPersonId: 'person_r_das',
+        updatedAt: new Date().toISOString(),
+      },
+      payrollCloseByOrg,
+      whatsappWallet: waWallet ?? {
+        creditBalanceInr: 500,
+        ratePerMessageInr: 0.115,
+        monthlyCapInr: 1500,
+        spentThisMonthInr: 0,
+        optedInGuardians: 0,
+        optedOutGuardians: 0,
+      },
+      whatsappWalletByOrg,
       whatsappLogs: whatsappLogs.map((wl) => ({
         id: wl.id,
         organisationId: wl.organisationId,
@@ -726,7 +773,7 @@ export class PrismaPostgresAdapter {
         costInr: wl.costInr,
         occurredAt: wl.occurredAt,
       })),
-      settings: {
+      settings: settingsByOrg[primaryOrgId] ?? {
         organisationName: setting.organisationName,
         schoolCode: setting.schoolCode,
         board: setting.board,
@@ -744,10 +791,11 @@ export class PrismaPostgresAdapter {
         planTierLabel: setting.planTierLabel,
         renewalDate: setting.renewalDate as SchoolDate,
       },
+      settingsByOrg,
     };
 
     const auth: AuthStoreState = {
-      schoolCode: setting.schoolCode,
+      schoolCode: primaryOrg?.schoolCode ?? setting.schoolCode,
       credentials: credentials.map((c) => ({
         personId: c.personId,
         mobileNumber: c.mobileNumber ?? undefined,
@@ -1068,23 +1116,42 @@ export class PrismaPostgresAdapter {
             if (ext.staffDirectory.length > 0) {
               await tx.staffDirectoryRecord.createMany({ data: ext.staffDirectory });
             }
-            await tx.payrollCloseRecord.create({
-              data: { id: SINGLETON_ID, ...ext.payrollClose },
-            });
-            await tx.whatsAppWalletRecord.create({
-              data: { id: SINGLETON_ID, ...ext.whatsappWallet },
-            });
+            const primaryOrgId =
+              ds.organisations.find((o) => o.id === LAKEVIEW_IDS.org)?.id ??
+              ds.organisations[0]?.id ??
+              SINGLETON_ID;
+            const payrollMap = ext.payrollCloseByOrg ?? { [primaryOrgId]: ext.payrollClose };
+            const payrollRows = Object.entries(payrollMap).map(([orgId, p]) => ({
+              id: orgId,
+              ...p,
+            }));
+            if (payrollRows.length > 0) {
+              await tx.payrollCloseRecord.createMany({ data: payrollRows });
+            }
+
+            const walletMap = ext.whatsappWalletByOrg ?? { [primaryOrgId]: ext.whatsappWallet };
+            const walletRows = Object.entries(walletMap).map(([orgId, w]) => ({
+              id: orgId,
+              ...w,
+            }));
+            if (walletRows.length > 0) {
+              await tx.whatsAppWalletRecord.createMany({ data: walletRows });
+            }
+
             if (ext.whatsappLogs.length > 0) {
               await tx.whatsAppLogRecord.createMany({ data: ext.whatsappLogs });
             }
-            await tx.schoolSettingRecord.create({
-              data: {
-                id: SINGLETON_ID,
-                demoDate: state.demoDate,
-                includeFortyStudentSection: state.includeFortyStudentSection,
-                ...ext.settings,
-              },
-            });
+
+            const settingsMap = ext.settingsByOrg ?? { [primaryOrgId]: ext.settings };
+            const settingRows = Object.entries(settingsMap).map(([orgId, s]) => ({
+              id: orgId,
+              demoDate: state.demoDate,
+              includeFortyStudentSection: state.includeFortyStudentSection,
+              ...s,
+            }));
+            if (settingRows.length > 0) {
+              await tx.schoolSettingRecord.createMany({ data: settingRows });
+            }
 
             // Auth & security tables
             const validCreds = auth.credentials.filter((c) => personIds.has(c.personId));

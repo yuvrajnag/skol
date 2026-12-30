@@ -362,39 +362,48 @@ export function buildSessionProfile(
   auth: AuthStoreState,
   sess: AuthSessionRecord,
 ): SessionProfile {
-  const person = ds.people.find((p) => p.id === sess.personId);
+  const orgId = sess.organisationId;
+  const person = ds.people.find((p) => p.id === sess.personId && p.organisationId === orgId);
   const cred = auth.credentials.find((c) => c.personId === sess.personId);
   let subtitle = '';
   if (sess.role === 'teacher') {
     const assigned = ds.teachingAssignments.find(
-      (ta) => ta.personId === sess.personId && ta.active,
+      (ta) => ta.organisationId === orgId && ta.personId === sess.personId && ta.active,
     );
-    const sec = ds.sections.find((s) => s.id === assigned?.sectionId);
-    const branch = ds.branches.find((b) => b.id === sess.branchId);
+    const sec = ds.sections.find(
+      (s) => s.organisationId === orgId && s.id === assigned?.sectionId,
+    );
+    const branch = ds.branches.find((b) => b.organisationId === orgId && b.id === sess.branchId);
     subtitle = `${branch?.name ?? ''} · Class ${sec?.name ?? ''}`.trim();
   } else if (sess.role === 'office') {
-    const branch = ds.branches.find((b) => b.id === sess.branchId);
+    const branch = ds.branches.find((b) => b.organisationId === orgId && b.id === sess.branchId);
     subtitle = `Office · ${branch?.name ?? ''}`.trim();
   } else if (sess.role === 'principal') {
-    const branch = ds.branches.find((b) => b.id === sess.branchId);
+    const branch = ds.branches.find((b) => b.organisationId === orgId && b.id === sess.branchId);
     subtitle = `Principal · ${branch?.name ?? ''}`.trim();
   } else if (sess.role === 'owner') {
     subtitle = 'Owner · All branches';
   } else if (sess.role === 'support') {
-    const branch = ds.branches.find((b) => b.id === sess.branchId);
+    const branch = ds.branches.find((b) => b.organisationId === orgId && b.id === sess.branchId);
     subtitle = `Staff · ${branch?.name ?? ''}`.trim();
   } else if (sess.role === 'guardian') {
-    const link = ds.guardianLinks.find((l) => l.guardianPersonId === sess.personId && l.active);
-    const student = ds.students.find((s) => s.id === link?.studentId);
-    const enr = ds.enrolments.find((e) => e.studentId === student?.id && e.status === 'active');
-    const sec = ds.sections.find((s) => s.id === enr?.sectionId);
-    const branch = ds.branches.find((b) => b.id === enr?.branchId);
+    const link = ds.guardianLinks.find(
+      (l) => l.organisationId === orgId && l.guardianPersonId === sess.personId && l.active,
+    );
+    const student = ds.students.find((s) => s.organisationId === orgId && s.id === link?.studentId);
+    const enr = ds.enrolments.find(
+      (e) => e.organisationId === orgId && e.studentId === student?.id && e.status === 'active',
+    );
+    const sec = ds.sections.find((s) => s.organisationId === orgId && s.id === enr?.sectionId);
+    const branch = ds.branches.find((b) => b.organisationId === orgId && b.id === enr?.branchId);
     subtitle = `${student?.fullName ?? ''} · ${branch?.name ?? ''} ${sec?.name ?? ''}`.trim();
   } else if (sess.role === 'student') {
-    const student = ds.students.find((s) => s.personId === sess.personId);
-    const enr = ds.enrolments.find((e) => e.studentId === student?.id && e.status === 'active');
-    const sec = ds.sections.find((s) => s.id === enr?.sectionId);
-    const branch = ds.branches.find((b) => b.id === enr?.branchId);
+    const student = ds.students.find((s) => s.organisationId === orgId && s.personId === sess.personId);
+    const enr = ds.enrolments.find(
+      (e) => e.organisationId === orgId && e.studentId === student?.id && e.status === 'active',
+    );
+    const sec = ds.sections.find((s) => s.organisationId === orgId && s.id === enr?.sectionId);
+    const branch = ds.branches.find((b) => b.organisationId === orgId && b.id === enr?.branchId);
     subtitle = `Class ${sec?.name ?? ''} · ${branch?.name ?? ''}`.trim();
   }
 

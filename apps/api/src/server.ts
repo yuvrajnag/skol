@@ -200,6 +200,7 @@ export interface ApiServerOptions {
   now?: () => string;
   enableNoticeTimer?: boolean;
   allowDev?: boolean;
+  allowPublicSchoolSignup?: boolean;
   devAccessSecret?: string;
   getClientIp?: (req: IncomingMessage) => string;
 }
@@ -211,6 +212,8 @@ export function createApiServer(options: ApiServerOptions): {
   const { store } = options;
   const nowFn = options.now ?? (() => new Date().toISOString());
   const allowDev = options.allowDev ?? process.env.ALLOW_DEV === 'true';
+  const allowPublicSchoolSignup =
+    options.allowPublicSchoolSignup ?? process.env.ALLOW_PUBLIC_SCHOOL_SIGNUP === 'true';
   const devAccessSecret = options.devAccessSecret ?? process.env.DEV_ACCESS_SECRET;
   const getClientIp = options.getClientIp ?? ((req: IncomingMessage) => req.socket.remoteAddress ?? '');
 
@@ -266,6 +269,7 @@ export function createApiServer(options: ApiServerOptions): {
           now: nowFn(),
           readBody: () => readJsonBody(req),
           devAuth,
+          allowPublicSchoolSignup,
         });
         if (publicAuth.handled) {
           sendJson(res, publicAuth.status ?? 200, publicAuth.payload ?? {});
@@ -376,17 +380,18 @@ export function createApiServer(options: ApiServerOptions): {
       const dateParam = url.searchParams.get('date') ?? store.getDemoDate();
       const date = SchoolDateSchema.parse(dateParam);
       const ds = store.getDataset();
+      const orgBranches = ds.branches.filter((b) => b.organisationId === actor.organisationId);
 
       // --- TEACHER ROUTES ---
       if (method === 'GET' && pathname === '/teacher/sections') {
         const sectionIds = getAssignedSectionIdsForTeacher(ds, actor, date);
         const sections = sectionIds.map((secId) => {
           const summary = computeSectionAttendanceSummary(ds, secId, date);
-          const branch = ds.branches.find((b) => b.id === summary.branchId);
+          const branch = orgBranches.find((b) => b.id === summary.branchId);
           return {
             ...summary,
             branchName: branch?.name ?? '',
-            isSingleBranch: isSingleBranchOrganisation(ds.branches),
+            isSingleBranch: isSingleBranchOrganisation(orgBranches),
           };
         });
         sendJson(res, 200, { date, sections });
@@ -399,18 +404,30 @@ export function createApiServer(options: ApiServerOptions): {
         assertCanViewSection(ds, actor, sectionId, date);
         assertCanEditRegister(ds, actor, sectionId, date);
 
-        const section = ds.sections.find((s) => s.id === sectionId)!;
-        const branch = ds.branches.find((b) => b.id === section.branchId);
-        const grade = ds.grades.find((g) => g.id === section.gradeId);
-        const register = ds.registers.find((r) => r.sectionId === sectionId && r.date === date);
+        const section = ds.sections.find(
+          (s) => s.id === sectionId && s.organisationId === actor.organisationId,
+        )!;
+        const branch = orgBranches.find((b) => b.id === section.branchId);
+        const grade = ds.grades.find(
+          (g) => g.id === section.gradeId && g.organisationId === actor.organisationId,
+        );
+        const register = ds.registers.find(
+          (r) =>
+            r.organisationId === actor.organisationId &&
+            r.sectionId === sectionId &&
+            r.date === date,
+        );
         const entries = register
-          ? ds.registerEntries.filter((e) => e.registerId === register.id)
+          ? ds.registerEntries.filter(
+              (e) => e.organisationId === actor.organisationId && e.registerId === register.id,
+            )
           : [];
         const entryByStudent = new Map(entries.map((e) => [e.studentId, e]));
 
         const enrolments = ds.enrolments
           .filter(
             (e) =>
+              e.organisationId === actor.organisationId &&
               e.sectionId === sectionId &&
               e.status === 'active' &&
               e.startDate <= date &&
@@ -419,7 +436,9 @@ export function createApiServer(options: ApiServerOptions): {
           .sort((a, b) => a.rollNumber.localeCompare(b.rollNumber, 'en', { numeric: true }));
 
         const roster = enrolments.map((enr) => {
-          const student = ds.students.find((s) => s.id === enr.studentId)!;
+          const student = ds.students.find(
+            (s) => s.id === enr.studentId && s.organisationId === actor.organisationId,
+          )!;
           const entry = entryByStudent.get(student.id);
           return {
             student,
@@ -430,12 +449,17 @@ export function createApiServer(options: ApiServerOptions): {
         });
 
         const revisions = register
-          ? ds.registerRevisions.filter((r) => r.registerId === register.id)
+          ? ds.registerRevisions.filter(
+              (r) => r.organisationId === actor.organisationId && r.registerId === register.id,
+            )
           : [];
 
         const queuedNoticesCount = register
           ? ds.notices.filter(
-              (n) => n.registerId === register.id && n.deliveryStatus === 'queued',
+              (n) =>
+                n.organisationId === actor.organisationId &&
+                n.registerId === register.id &&
+                n.deliveryStatus === 'queued',
             ).length
           : 0;
 
@@ -443,7 +467,7 @@ export function createApiServer(options: ApiServerOptions): {
           section,
           branchName: branch?.name ?? '',
           gradeName: grade?.name ?? section.name,
-          isSingleBranch: isSingleBranchOrganisation(ds.branches),
+          isSingleBranch: isSingleBranchOrganisation(orgBranches),
           date,
           register,
           roster,
@@ -520,6 +544,7 @@ export function createApiServer(options: ApiServerOptions): {
             const notices = canViewGuardianNotices(ds, actor, studentId, date)
               ? ds.notices.filter(
                   (n) =>
+                    n.organisationId === actor.organisationId &&
                     n.studentId === studentId &&
                     n.date === date &&
                     n.guardianPersonId === actor.personId &&
@@ -529,6 +554,7 @@ export function createApiServer(options: ApiServerOptions): {
 
             const acknowledgements = ds.acknowledgements.filter(
               (a) =>
+                a.organisationId === actor.organisationId &&
                 a.studentId === studentId &&
                 a.guardianPersonId === actor.personId &&
                 notices.some((n) => n.id === a.noticeId),
@@ -540,7 +566,7 @@ export function createApiServer(options: ApiServerOptions): {
               sectionName: section?.name ?? '',
               gradeName: grade?.name ?? '',
               rollNumber: enr.rollNumber,
-              isSingleBranch: isSingleBranchOrganisation(ds.branches),
+              isSingleBranch: isSingleBranchOrganisation(orgBranches),
               attendance,
               notices,
               acknowledgements,
@@ -600,7 +626,7 @@ export function createApiServer(options: ApiServerOptions): {
           sectionName: section?.name ?? '',
           gradeName: grade?.name ?? '',
           rollNumber: enr.rollNumber,
-          isSingleBranch: isSingleBranchOrganisation(ds.branches),
+          isSingleBranch: isSingleBranchOrganisation(orgBranches),
           attendance,
         });
         return;
@@ -614,7 +640,12 @@ export function createApiServer(options: ApiServerOptions): {
         assertCanManageFollowUp(ds, actor, actor.activeBranchId);
 
         const followUps: OfficeFollowUpListItem[] = ds.followUps
-          .filter((f) => f.branchId === actor.activeBranchId && f.date === date)
+          .filter(
+            (f) =>
+              f.organisationId === actor.organisationId &&
+              f.branchId === actor.activeBranchId &&
+              f.date === date,
+          )
           .map((f) => {
             const sec = ds.sections.find((s) => s.id === f.sectionId);
             const student = f.studentId ? ds.students.find((s) => s.id === f.studentId) : undefined;
@@ -679,7 +710,7 @@ export function createApiServer(options: ApiServerOptions): {
         const summary = computeOrganisationAttendanceSummary(ds, actor.organisationId, date);
         sendJson(res, 200, {
           summary,
-          isSingleBranch: isSingleBranchOrganisation(ds.branches),
+          isSingleBranch: isSingleBranchOrganisation(orgBranches),
         });
         return;
       }
@@ -692,7 +723,7 @@ export function createApiServer(options: ApiServerOptions): {
         sendJson(res, 200, {
           date,
           summary,
-          isSingleBranch: isSingleBranchOrganisation(ds.branches),
+          isSingleBranch: isSingleBranchOrganisation(orgBranches),
         });
         return;
       }
@@ -744,13 +775,24 @@ export function createApiServer(options: ApiServerOptions): {
         const section = ds.sections.find((s) => s.id === enr.sectionId);
         const attendance = computeStudentDayAttendance(ds, studentId, date)!;
         const revisions = ds.registerRevisions.filter(
-          (r) => r.studentId === studentId && r.date === date,
+          (r) =>
+            r.organisationId === actor.organisationId &&
+            r.studentId === studentId &&
+            r.date === date,
         );
         const notices = canViewGuardianNotices(ds, actor, studentId, date)
-          ? ds.notices.filter((n) => n.studentId === studentId && n.date === date)
+          ? ds.notices.filter(
+              (n) =>
+                n.organisationId === actor.organisationId &&
+                n.studentId === studentId &&
+                n.date === date,
+            )
           : [];
         const followUps = ds.followUps.filter(
-          (f) => f.studentId === studentId && f.date === date,
+          (f) =>
+            f.organisationId === actor.organisationId &&
+            f.studentId === studentId &&
+            f.date === date,
         );
 
         sendJson(res, 200, {

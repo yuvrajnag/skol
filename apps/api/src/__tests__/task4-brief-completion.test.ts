@@ -24,6 +24,7 @@ beforeEach(async () => {
     now: () => '2027-07-12T04:00:00.000Z',
     enableNoticeTimer: false,
     allowDev: true,
+    allowPublicSchoolSignup: true,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const addr = server.address() as AddressInfo;

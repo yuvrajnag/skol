@@ -5,22 +5,30 @@ import {
   addCalendarEvent,
   addStudentRemark,
   addStudyResource,
-  advancePayrollClose,
+  advancePayrollCloseForOrg,
   assertCanViewStudent,
   computeFeeBalance,
   computeStudentDayAttendance,
   getNextWorkingSchoolDate,
+  getPayrollCloseForOrg,
+  getSchoolSettingsForOrg,
+  getWhatsAppWalletForOrg,
   previewStudentCsvImport,
   requestPhotoRemoval,
   respondToCalendarEvent,
-  simulateWhatsAppFeeReminders,
-  updateSchoolSettings,
+  simulateWhatsAppFeeRemindersForOrg,
+  updateSchoolSettingsForOrg,
   updateSyllabusChapter,
   upsertHomeworkSubmission,
 } from '@schoolchapter/domain';
 import { z } from 'zod';
 import { ModuleRouteResult } from './moduleRoutes';
-import { assertCanAccessSectionOrBranch, assertCanAccessStudentLesson } from './routePermissions';
+import {
+  assertCanAccessSectionOrBranch,
+  assertCanAccessStudentLesson,
+  getOrgBranchIds,
+  isInActorOrgAndBranch,
+} from './routePermissions';
 import { JsonFileStore } from './store';
 
 const CalendarRespondBody = z.object({
@@ -110,11 +118,22 @@ export async function handleExtendedModuleRoute(args: {
   if (method === 'GET' && famMatch) {
     const studentId = decodeURIComponent(famMatch[1]!);
     assertCanViewStudent(ds, actor, studentId, date);
-    const enr = ds.enrolments.find((e) => e.studentId === studentId && e.status === 'active')!;
-    const grade = ds.grades.find((g) => g.id === enr.gradeId);
+    const enr = ds.enrolments.find(
+      (e) =>
+        e.studentId === studentId &&
+        e.organisationId === actor.organisationId &&
+        e.status === 'active',
+    )!;
+    const grade = ds.grades.find(
+      (g) => g.id === enr.gradeId && g.organisationId === actor.organisationId,
+    );
 
     const calendarEvents = ext.calendarEvents
-      .filter((e) => !e.branchId || e.branchId === enr.branchId)
+      .filter(
+        (e) =>
+          e.organisationId === actor.organisationId &&
+          (!e.branchId || e.branchId === enr.branchId),
+      )
       .map((e) => ({
         ...e,
         acknowledged: e.acknowledgedBy.includes(actor.personId),
@@ -124,16 +143,23 @@ export async function handleExtendedModuleRoute(args: {
 
     const nextWorkingDate = getNextWorkingSchoolDate(date, calendarEvents);
     const syllabusChapters = ext.syllabusChapters.filter(
-      (c) => c.branchId === enr.branchId && c.gradeCode === (grade?.code ?? '7'),
+      (c) =>
+        c.organisationId === actor.organisationId &&
+        c.branchId === enr.branchId &&
+        c.gradeCode === (grade?.code ?? '7'),
     );
-    const studyResources = ext.studyResources.filter((r) => r.sectionId === enr.sectionId);
-    const homeworkSubmissions = ext.homeworkSubmissions.filter((s) => s.studentId === studentId);
+    const studyResources = ext.studyResources.filter(
+      (r) => r.organisationId === actor.organisationId && r.sectionId === enr.sectionId,
+    );
+    const homeworkSubmissions = ext.homeworkSubmissions.filter(
+      (s) => s.organisationId === actor.organisationId && s.studentId === studentId,
+    );
 
     // Strictly enforce remark visibility:
     // - student sees ONLY student_visible
     // - guardian sees guardian_only + student_visible (NEVER staff_only!)
     const remarks = ext.studentRemarks.filter((r) => {
-      if (r.studentId !== studentId) return false;
+      if (r.organisationId !== actor.organisationId || r.studentId !== studentId) return false;
       if (actor.activeRole === 'student') return r.visibility === 'student_visible';
       if (actor.activeRole === 'guardian') return r.visibility !== 'staff_only';
       return true;
@@ -142,7 +168,9 @@ export async function handleExtendedModuleRoute(args: {
     const photoAlbums = ext.photoAlbums
       .filter(
         (a) =>
-          a.branchId === enr.branchId && (!a.sectionId || a.sectionId === enr.sectionId),
+          a.organisationId === actor.organisationId &&
+          a.branchId === enr.branchId &&
+          (!a.sectionId || a.sectionId === enr.sectionId),
       )
       .map((a) => ({
         ...a,
@@ -233,50 +261,87 @@ export async function handleExtendedModuleRoute(args: {
   // --- STAFF EXTENDED HUB (Calendar, Syllabus, Library, Remarks, Albums, Directory, Payroll Close, WhatsApp, Rollover, Settings, Reports) ---
   if (method === 'GET' && pathname === '/extended/staff') {
     if (actor.activeContext !== 'staff') throw new AccessDeniedError();
-    const branchScope = actor.activeRole === 'owner' ? null : actor.activeBranchId ?? null;
-    const inScope = (branchId?: string) => !branchScope || !branchId || branchId === branchScope;
+    const inScope = (orgId: string, branchId?: string) =>
+      isInActorOrgAndBranch(actor, orgId, branchId);
+    const orgBranchIds = getOrgBranchIds(ds, actor.organisationId);
+    const org = ds.organisations.find((o) => o.id === actor.organisationId);
+    const orgSettings = getSchoolSettingsForOrg(ext, actor.organisationId, {
+      organisationName: org?.displayName ?? org?.name,
+    });
+    const orgPayrollClose = getPayrollCloseForOrg(ext, actor.organisationId, actor.personId, now);
+    const orgWhatsappWallet = getWhatsAppWalletForOrg(ext, actor.organisationId);
+
+    const scopedEnrolments = ds.enrolments.filter(
+      (e) => e.status === 'active' && inScope(e.organisationId, e.branchId),
+    );
+    const scopedStudentIds = new Set(scopedEnrolments.map((e) => e.studentId));
 
     const csvReportPreview = [
       'Admission ID,Student,Branch,Class,Attendance,Fee Balance (INR)',
-      ...ds.enrolments
-        .filter((e) => e.status === 'active' && inScope(e.branchId))
-        .map((e) => {
-          const st = ds.students.find((s) => s.id === e.studentId)!;
-          const br = ds.branches.find((b) => b.id === e.branchId)?.name ?? '';
-          const sec = ds.sections.find((s) => s.id === e.sectionId)?.name ?? '';
-          const att = computeStudentDayAttendance(ds, st.id, date)?.status ?? 'unmarked';
-          const bal = mod.feeLedger
-            .filter((f) => f.studentId === st.id)
-            .reduce((sum, f) => sum + computeFeeBalance(f), 0);
-          return `${st.admissionId},${st.fullName},${br},${sec},${att},${bal}`;
-        }),
+      ...scopedEnrolments.map((e) => {
+        const st = ds.students.find(
+          (s) => s.id === e.studentId && s.organisationId === actor.organisationId,
+        )!;
+        const br = ds.branches.find(
+          (b) => b.id === e.branchId && b.organisationId === actor.organisationId,
+        )?.name ?? '';
+        const sec = ds.sections.find(
+          (s) => s.id === e.sectionId && s.organisationId === actor.organisationId,
+        )?.name ?? '';
+        const att = computeStudentDayAttendance(ds, st.id, date)?.status ?? 'unmarked';
+        const bal = mod.feeLedger
+          .filter((f) => f.organisationId === actor.organisationId && f.studentId === st.id)
+          .reduce((sum, f) => sum + computeFeeBalance(f), 0);
+        return `${st.admissionId},${st.fullName},${br},${sec},${att},${bal}`;
+      }),
     ].join('\n');
 
+    const scopedCalendarEvents = ext.calendarEvents.filter((e) =>
+      inScope(e.organisationId, e.branchId),
+    );
+
     const rolloverPreview = {
-      currentYear: ext.settings.academicYearLabel,
+      currentYear: orgSettings.academicYearLabel,
       nextYear: '2028-29',
-      activeStudentsToPromote: ds.students.filter((s) => s.active).length,
-      openUnpublishedMarks: mod.examMarks.filter((m) => m.status !== 'published').length,
-      outstandingFeeAccounts: mod.feeLedger.filter((f) => computeFeeBalance(f) > 0).length,
+      activeStudentsToPromote: ds.students.filter(
+        (s) =>
+          s.organisationId === actor.organisationId &&
+          s.active &&
+          (actor.activeRole === 'owner' || scopedStudentIds.has(s.id)),
+      ).length,
+      openUnpublishedMarks: mod.examMarks.filter(
+        (m) => inScope(m.organisationId, m.branchId) && m.status !== 'published',
+      ).length,
+      outstandingFeeAccounts: mod.feeLedger.filter(
+        (f) => inScope(f.organisationId, f.branchId) && computeFeeBalance(f) > 0,
+      ).length,
     };
+
+    const scopedHomeworkSubmissions = ext.homeworkSubmissions.filter(
+      (hs) =>
+        hs.organisationId === actor.organisationId &&
+        (actor.activeRole === 'owner' || scopedStudentIds.has(hs.studentId)),
+    );
 
     return {
       handled: true,
       status: 200,
       payload: {
         date,
-        nextWorkingDate: getNextWorkingSchoolDate(date, ext.calendarEvents),
-        calendarEvents: ext.calendarEvents.filter((e) => inScope(e.branchId)),
-        syllabusChapters: ext.syllabusChapters.filter((c) => inScope(c.branchId)),
-        studyResources: ext.studyResources.filter((r) => inScope(r.branchId)),
-        homeworkSubmissions: ext.homeworkSubmissions,
-        studentRemarks: ext.studentRemarks.filter((r) => inScope(r.branchId)),
-        photoAlbums: ext.photoAlbums.filter((a) => inScope(a.branchId)),
-        staffDirectory: ext.staffDirectory.filter((s) => inScope(s.branchId)),
-        payrollClose: ext.payrollClose,
-        whatsappWallet: ext.whatsappWallet,
-        whatsappLogs: ext.whatsappLogs,
-        settings: ext.settings,
+        nextWorkingDate: getNextWorkingSchoolDate(date, scopedCalendarEvents),
+        calendarEvents: scopedCalendarEvents,
+        syllabusChapters: ext.syllabusChapters.filter((c) => inScope(c.organisationId, c.branchId)),
+        studyResources: ext.studyResources.filter((r) => inScope(r.organisationId, r.branchId)),
+        homeworkSubmissions: scopedHomeworkSubmissions,
+        studentRemarks: ext.studentRemarks.filter((r) => inScope(r.organisationId, r.branchId)),
+        photoAlbums: ext.photoAlbums.filter((a) => inScope(a.organisationId, a.branchId)),
+        staffDirectory: ext.staffDirectory.filter(
+          (s) => orgBranchIds.has(s.branchId) && inScope(actor.organisationId, s.branchId),
+        ),
+        payrollClose: orgPayrollClose,
+        whatsappWallet: orgWhatsappWallet,
+        whatsappLogs: ext.whatsappLogs.filter((l) => l.organisationId === actor.organisationId),
+        settings: orgSettings,
         rolloverPreview,
         csvReportPreview,
       },
@@ -288,15 +353,32 @@ export async function handleExtendedModuleRoute(args: {
   if (method === 'GET' && s360Match) {
     const studentId = decodeURIComponent(s360Match[1]!);
     assertCanViewStudent(ds, actor, studentId, date);
-    const student = ds.students.find((s) => s.id === studentId)!;
-    const enr = ds.enrolments.find((e) => e.studentId === studentId && e.status === 'active')!;
-    const branch = ds.branches.find((b) => b.id === enr.branchId);
-    const section = ds.sections.find((s) => s.id === enr.sectionId);
-    const grade = ds.grades.find((g) => g.id === enr.gradeId);
+    const student = ds.students.find(
+      (s) => s.id === studentId && s.organisationId === actor.organisationId,
+    )!;
+    const enr = ds.enrolments.find(
+      (e) =>
+        e.studentId === studentId &&
+        e.organisationId === actor.organisationId &&
+        e.status === 'active',
+    )!;
+    const branch = ds.branches.find(
+      (b) => b.id === enr.branchId && b.organisationId === actor.organisationId,
+    );
+    const section = ds.sections.find(
+      (s) => s.id === enr.sectionId && s.organisationId === actor.organisationId,
+    );
+    const grade = ds.grades.find(
+      (g) => g.id === enr.gradeId && g.organisationId === actor.organisationId,
+    );
     const guardians = ds.guardianLinks
-      .filter((l) => l.studentId === studentId && l.active)
+      .filter(
+        (l) => l.organisationId === actor.organisationId && l.studentId === studentId && l.active,
+      )
       .map((l) => {
-        const p = ds.people.find((x) => x.id === l.guardianPersonId);
+        const p = ds.people.find(
+          (x) => x.id === l.guardianPersonId && x.organisationId === actor.organisationId,
+        );
         return {
           name: p?.fullName ?? 'Guardian',
           relationship: l.relationship,
@@ -320,21 +402,39 @@ export async function handleExtendedModuleRoute(args: {
         enrolmentStartDate: enr.startDate,
         guardians,
         attendance: computeStudentDayAttendance(ds, studentId, date),
-        revisions: ds.registerRevisions.filter((r) => r.studentId === studentId),
-        lessons: mod.lessons.filter((l) => l.sectionId === enr.sectionId),
-        homeworkSubmissions: ext.homeworkSubmissions.filter((s) => s.studentId === studentId),
-        results: mod.examMarks.filter((m) => m.studentId === studentId),
+        revisions: ds.registerRevisions.filter(
+          (r) => r.organisationId === actor.organisationId && r.studentId === studentId,
+        ),
+        lessons: mod.lessons.filter(
+          (l) => l.organisationId === actor.organisationId && l.sectionId === enr.sectionId,
+        ),
+        homeworkSubmissions: ext.homeworkSubmissions.filter(
+          (s) => s.organisationId === actor.organisationId && s.studentId === studentId,
+        ),
+        results: mod.examMarks.filter(
+          (m) => m.organisationId === actor.organisationId && m.studentId === studentId,
+        ),
         finance: canSeeFinance
           ? {
               items: mod.feeLedger
-                .filter((f) => f.studentId === studentId)
+                .filter(
+                  (f) => f.organisationId === actor.organisationId && f.studentId === studentId,
+                )
                 .map((f) => ({ ...f, balance: computeFeeBalance(f) })),
-              receipts: mod.feeReceipts.filter((r) => r.studentId === studentId),
+              receipts: mod.feeReceipts.filter(
+                (r) => r.organisationId === actor.organisationId && r.studentId === studentId,
+              ),
             }
           : null,
-        notices: ds.notices.filter((n) => n.studentId === studentId),
-        followUps: ds.followUps.filter((f) => f.studentId === studentId),
-        remarks: ext.studentRemarks.filter((r) => r.studentId === studentId),
+        notices: ds.notices.filter(
+          (n) => n.organisationId === actor.organisationId && n.studentId === studentId,
+        ),
+        followUps: ds.followUps.filter(
+          (f) => f.organisationId === actor.organisationId && f.studentId === studentId,
+        ),
+        remarks: ext.studentRemarks.filter(
+          (r) => r.organisationId === actor.organisationId && r.studentId === studentId,
+        ),
       },
     };
   }
@@ -344,6 +444,16 @@ export async function handleExtendedModuleRoute(args: {
   if (method === 'POST' && sylMatch) {
     if (actor.activeContext !== 'staff') throw new AccessDeniedError();
     const chapterId = decodeURIComponent(sylMatch[1]!);
+    const chapter = ext.syllabusChapters.find((c) => c.id === chapterId);
+    if (!chapter) {
+      return { handled: true, status: 404, payload: { error: 'Syllabus chapter not found' } };
+    }
+    assertCanAccessSectionOrBranch(
+      ds,
+      actor,
+      { organisationId: chapter.organisationId, branchId: chapter.branchId },
+      date,
+    );
     const body = SyllabusPatchBody.parse(await readBody());
     const nextExt = updateSyllabusChapter(ext, { chapterId, ...body, now });
     await store.updateExtended(nextExt);
@@ -411,6 +521,7 @@ export async function handleExtendedModuleRoute(args: {
   }
 
   // Preview CSV student import (New / Changed / Unchanged / Needs review / Rejected)
+  // Strictly compares against ONLY the signed-in organisation's students!
   if (method === 'POST' && pathname === '/extended/import/preview') {
     if (
       actor.activeRole !== 'office' &&
@@ -420,26 +531,36 @@ export async function handleExtendedModuleRoute(args: {
       throw new AccessDeniedError();
     }
     const body = ImportPreviewBody.parse(await readBody());
-    const preview = previewStudentCsvImport(ds, body.csvText);
+    const orgScopedDs = {
+      ...ds,
+      students: ds.students.filter((s) => s.organisationId === actor.organisationId),
+    };
+    const preview = previewStudentCsvImport(orgScopedDs, body.csvText);
     return { handled: true, status: 200, payload: preview };
   }
 
-  // Advance 8-stage payroll close (enforces preparer != approver)
+  // Advance 8-stage payroll close (scoped per organisation; enforces preparer != approver)
   if (method === 'POST' && pathname === '/extended/payroll/advance') {
     if (actor.activeRole !== 'principal' && actor.activeRole !== 'owner') {
       throw new AccessDeniedError();
     }
     const body = PayrollAdvanceBody.parse(await readBody());
-    const nextExt = advancePayrollClose(ext, {
+    const nextExt = advancePayrollCloseForOrg(ext, actor.organisationId, {
       nextStage: body.nextStage,
       actorPersonId: actor.personId,
       now,
     });
     await store.updateExtended(nextExt);
-    return { handled: true, status: 200, payload: { payrollClose: nextExt.payrollClose } };
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        payrollClose: getPayrollCloseForOrg(nextExt, actor.organisationId, actor.personId, now),
+      },
+    };
   }
 
-  // Simulate WhatsApp fee reminders (demo wallet only — sends nothing externally!)
+  // Simulate WhatsApp fee reminders (scoped per organisation & branch — sends nothing externally!)
   if (method === 'POST' && pathname === '/extended/whatsapp/simulate-reminders') {
     if (
       actor.activeRole !== 'office' &&
@@ -448,19 +569,28 @@ export async function handleExtendedModuleRoute(args: {
     ) {
       throw new AccessDeniedError();
     }
-    const dueFees = mod.feeLedger.filter((f) => computeFeeBalance(f) > 0);
+    const dueFees = mod.feeLedger.filter(
+      (f) => isInActorOrgAndBranch(actor, f.organisationId, f.branchId) && computeFeeBalance(f) > 0,
+    );
     const recipients = dueFees.map((f, idx) => {
-      const st = ds.students.find((s) => s.id === f.studentId);
-      const link = ds.guardianLinks.find((l) => l.studentId === f.studentId && l.active);
-      const guardian = link ? ds.people.find((p) => p.id === link.guardianPersonId) : undefined;
+      const st = ds.students.find(
+        (s) => s.id === f.studentId && s.organisationId === actor.organisationId,
+      );
+      const link = ds.guardianLinks.find(
+        (l) => l.organisationId === actor.organisationId && l.studentId === f.studentId && l.active,
+      );
+      const guardian = link
+        ? ds.people.find(
+            (p) => p.id === link.guardianPersonId && p.organisationId === actor.organisationId,
+          )
+        : undefined;
       return {
         studentName: st?.fullName ?? 'Student',
         guardianName: guardian?.fullName ?? 'Guardian',
         optedIn: idx !== 1, // Demonstrates opted-out suppression cleanly in demo!
       };
     });
-    const res = simulateWhatsAppFeeReminders(ext, {
-      organisationId: actor.organisationId,
+    const res = simulateWhatsAppFeeRemindersForOrg(ext, actor.organisationId, {
       recipients,
       now,
     });
@@ -472,20 +602,31 @@ export async function handleExtendedModuleRoute(args: {
         delivered: res.delivered,
         suppressed: res.suppressed,
         totalCostInr: res.totalCostInr,
-        wallet: res.ext.whatsappWallet,
+        wallet: getWhatsAppWalletForOrg(res.ext, actor.organisationId),
       },
     };
   }
 
-  // Update school policies / settings
+  // Update school policies / settings (per organisation — never overwrites another school!)
   if (method === 'POST' && pathname === '/extended/settings') {
     if (actor.activeRole !== 'principal' && actor.activeRole !== 'owner') {
       throw new AccessDeniedError();
     }
     const body = SettingsPatchBody.parse(await readBody());
-    const nextExt = updateSchoolSettings(ext, body);
+    const org = ds.organisations.find((o) => o.id === actor.organisationId);
+    const nextExt = updateSchoolSettingsForOrg(ext, actor.organisationId, body, {
+      organisationName: org?.displayName ?? org?.name,
+    });
     await store.updateExtended(nextExt);
-    return { handled: true, status: 200, payload: { settings: nextExt.settings } };
+    return {
+      handled: true,
+      status: 200,
+      payload: {
+        settings: getSchoolSettingsForOrg(nextExt, actor.organisationId, {
+          organisationName: org?.displayName ?? org?.name,
+        }),
+      },
+    };
   }
 
   return { handled: false };

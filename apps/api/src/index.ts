@@ -20,7 +20,8 @@ async function main() {
     await store.hydrateFromPostgres();
   }
 
-  const { server, stopTimer } = createApiServer({ store });
+  const allowPublicSchoolSignup = process.env.ALLOW_PUBLIC_SCHOOL_SIGNUP === 'true';
+  const { server, stopTimer } = createApiServer({ store, allowPublicSchoolSignup });
 
   function getLocalLanAddresses(): string[] {
     const interfaces = os.networkInterfaces();
